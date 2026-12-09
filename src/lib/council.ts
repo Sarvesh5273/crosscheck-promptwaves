@@ -25,6 +25,7 @@ const packetSchema = z.strictObject({
     supersedes: id.optional(), digest: z.string().regex(/^[a-f0-9]{64}$/).optional() })).min(1).max(48),
   reviewObservationIds: z.array(id).max(48).optional(),
   quantitativeMode: z.literal("reported-comparisons").optional(),
+  compactWire: z.literal(true).optional(),
   judgeRequestByteLimit: z.number().int().positive().max(32_768).optional(),
   changedEvidenceIds: z.array(id).max(48).optional(),
   correctedEvidenceIds: z.array(id).max(48).optional(),
@@ -622,7 +623,9 @@ function analystRequest(role: AnalystRole, evidence: Evidence): Request<CouncilF
   // A reading that has a unique citation and falsifier needs no redundant model echoes.
   // Where alternatives exist the schema explicitly binds the three IDs into one valid selection.
   const positions = [...primary, ...selected.filter(r => !primary.includes(r))].flatMap(r =>
-    r.factIds.flatMap(citation => r.conditionIds.map(conditionId => ({
+    // A finding carries *all* of its operand citations. The public wire need
+    // not enumerate the same reading/falsifier once for each possible first citation.
+    (packet.compactWire ? r.factIds.slice(0, 1) : r.factIds).flatMap(citation => r.conditionIds.map(conditionId => ({
       key: r.factIds.length === 1 && r.conditionIds.length === 1 ? r.id : [r.id, citation, conditionId].join("|"),
       reading: r, citation, conditionId,
     }))));
@@ -701,6 +704,36 @@ function analystRequest(role: AnalystRole, evidence: Evidence): Request<CouncilF
         } };
     },
   };
+  if (packet.compactWire) {
+    const measured = role === "market" && packet.quantitativeMode === "reported-comparisons";
+    const grounds: ComparisonGround[] = selected.length === 1 ? ["no-other-reading"] :
+      ["competing-interpretation", "limits-the-inference", "does-not-refute"];
+    const allowedChecks = unique(selected.flatMap(r => r.conditionIds));
+    // Independent fields keep a small model from having to construct an exact
+    // reading|citation|falsifier string. Validate the JOIN after selection.
+    return {
+      ...request, selectionOnly: measured,
+      instruction: `${remit} Choose a lead reading and one of ITS condition IDs. Choose a different counter-reading if present. ` +
+        (measured ? "Choose how the counter bears on the lead. A qualification is not automatically disagreement." :
+          "Give a brief thesis on the lead and a brief reason about the counter's observed subject."),
+      schema: object({ role: choice([role]), lead: choice(ids), test: choice(allowedChecks), counter: choice(ids),
+        ...(measured ? { ground: choice(grounds) } : { thesis: prose, assessment: choice(selected.length === 1 ? ["no-contradiction"] : assessments), reason: prose }) }),
+      decode(value) {
+        const base = z.object({ role: z.literal(role), lead: id, test: id, counter: id });
+        const fields = base.parse(value);
+        const position = positions.find(p => p.reading.id === fields.lead && p.conditionId === fields.test);
+        const counter = selected.find(r => r.id === fields.counter);
+        if (!position || !counter || (selected.length > 1 && counter.id === position.reading.id)) throw new Error("Invalid independent comparison");
+        if (measured) {
+          const { ground } = base.extend({ ground: z.enum(grounds) }).strict().parse(value);
+          const [assessment, explanation] = comparisonGrounds[ground];
+          return finding(position, counter, assessment, position.reading.statement, `${counter.statement} ${explanation}`, ground);
+        }
+        const text = base.extend({ thesis: shortText, assessment: z.enum(assessments), reason: shortText }).strict().parse(value);
+        return request.decode({ role, position: position.key, thesis: text.thesis, counter: { id: counter.id, assessment: text.assessment, reason: text.reason } });
+      },
+    };
+  }
   if (role === "market" && packet.quantitativeMode === "reported-comparisons" &&
       selected.filter(r => packet.evidence.some(f => r.factIds.includes(f.id) && f.category === "filing" && f.trends?.length)).length >= 2) {
     return request.pairRepair!(true);
@@ -1213,6 +1246,21 @@ function qualitativeRepair(key: string, value: unknown) {
   return typeof value === "string" && ["statement", "reading", "thesis", "invalidation", "reason", "answer"].includes(key)
     ? hideAmounts(value) : value;
 }
+// IDs can appear in enum values, compound selections and object keys. Replace
+// only complete identifiers (or their +/| joins); prose and numbers stay intact.
+// '@' cannot occur in a registry ID. The private reverse map never enters the prompt.
+function translateRefs(value: unknown, refs: Map<string, string>): unknown {
+  function reference(s: string) {
+    if (refs.has(s)) return refs.get(s)!;
+    if (!/^[A-Za-z0-9_.:@+-]+(?:\|[A-Za-z0-9_.:@+-]+)*$/.test(s) || !/[+|]/.test(s)) return s;
+    return s.split(/([+|])/).map(part => refs.get(part) ?? part).join("");
+  }
+  if (typeof value === "string") return reference(value);
+  if (Array.isArray(value)) return value.map(item => translateRefs(item, refs));
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [reference(key), translateRefs(item, refs)]));
+}
+
 function prepare<T>(provider: CouncilProvider, evidence: Evidence, request: Request<T>, attempt: 1 | 2 = 1, lastIssue?: OutputIssue | null, baseHash?: string) {
   // Any rejected public explanation of a measurement needs the same safe
   // comparison repair. Retrying the open-prose schema after e.g. public-measure
@@ -1276,6 +1324,16 @@ function prepare<T>(provider: CouncilProvider, evidence: Evidence, request: Requ
     ...(request.context && { context: request.context }) };
   const fullInput = JSON.stringify(input);
   const repair = attempt === 2 && !!lastIssue && (!!paired || !!synthesis || lastIssue === "schema" || lastIssue.startsWith("public-"));
+  const aliases = new Map<string, string>();
+  if (packet.compactWire) {
+    const ids = unique([...facts, ...request.readingIds, ...conditionIds, ...packet.withdrawnEvidenceIds ?? []]);
+    // Preserve ordinary semantic labels. Long accession-derived keys otherwise
+    // dominate both the structured-output schema and the observations themselves.
+    for (const id of ids.filter(s => s.length >= 14).sort()) aliases.set(id, `@${aliases.size + 1}`);
+  }
+  const reverse = new Map([...aliases].map(([id, alias]) => [alias, id]));
+  const inputText = repair && !amendment ? JSON.stringify(input, qualitativeRepair) : fullInput;
+  const schema = wireSchema(request.schema, provider.kind);
   const body = {
     model: provider.models[request.stage], stream: false, temperature: 0,
     ...(provider.kind === "groq" ? { max_completion_tokens: amendment ? Math.min(900, 360 + 90 * changed.length) : 900, reasoning_effort: "low", include_reasoning: false }
@@ -1287,16 +1345,17 @@ function prepare<T>(provider: CouncilProvider, evidence: Evidence, request: Requ
           "Write a complete sentence explaining why each cited comparison matters, without figures or number words. Distinguish growth rates from levels. No predictions, causal claims, names, IDs, advice or private reasoning.") +
         (independent && changed.length ? " Weigh changed evidence in your remit. No change and agreement are valid." : "") +
         (attempt === 2 && !request.selectionOnly ? ` Repair: ${lastIssue && repairs[lastIssue] || "Use short grounded conclusions, verify all selections and follow the JSON schema."}` : "") },
-      { role: "user", content: repair && !amendment ? JSON.stringify(input, qualitativeRepair) : fullInput },
+      { role: "user", content: aliases.size ? JSON.stringify(translateRefs(JSON.parse(inputText), aliases)) : inputText },
     ],
     response_format: { type: "json_schema", json_schema: { name: request.stage, strict: true,
-      schema: wireSchema(request.schema, provider.kind) } },
+      schema: aliases.size ? translateRefs(schema, aliases) : schema } },
   };
   // Hash precisely the serialized model request, plus provenance that must never
   // enter hosted inference. No cross-run state and no credential in either hash.
   const serialized = JSON.stringify(body);
-  return { serialized, requestBytes: Buffer.byteLength(serialized), decode: request.decode,
-    hash: sha256([promptVersion, provider.fingerprint, body, baseHash ?? null, request.dependencyHash ?? null, repair ? sha256(fullInput) : null,
+  return { serialized, requestBytes: Buffer.byteLength(serialized), decode: (answer: unknown) =>
+    request.decode(reverse.size ? translateRefs(answer, reverse) : answer),
+    hash: sha256([promptVersion, provider.fingerprint, body, ...(aliases.size ? [[...aliases]] : []), baseHash ?? null, request.dependencyHash ?? null, repair ? sha256(fullInput) : null,
     atoms.map(e => [e.id, e.digest ?? null, e.administrative ?? null, e.contextOnly ?? false, e.trends ?? null])]),
     outputLimit: 2200 + issuerCount * 160 };
 }

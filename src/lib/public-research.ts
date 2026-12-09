@@ -209,6 +209,7 @@ async function reviewCouncil(state: State): Promise<Council> {
   if (!facts.length) return unavailable("No accepted evidence is eligible for hosted analysis.");
   const referenceLibrary = state.facts.filter(f => portableFact(f) && f.permissions.model && !modelsWithheld.has(f.id));
   const next = buildPublicCouncilPacket(facts, state.cutoff, referenceLibrary);
+  next.compactWire = true;
   const evidenceKey = councilWorkKey(state.sessionId, null, plan, next);
   const prior = old.result?.provider?.fingerprint === plan.fingerprint ? old.result : undefined;
   if (old.evidenceKey === evidenceKey && prior?.status === "complete") {

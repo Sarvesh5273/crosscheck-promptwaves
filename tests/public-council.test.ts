@@ -6,6 +6,39 @@ import { planCouncilRevision, prepareCouncilRevision, runCouncil } from "../src/
 
 const cutoff = "2026-10-31T23:59:59.999Z";
 const stages = ["fundamental", "market", "sceptic", "rebuttal", "judge"];
+
+test("compact public analyst choices retain the cited filing IDs, conditions and all operands", async t => {
+  mockProvider(t);
+  const facts = factsAt(cutoff);
+  const financials = facts.filter(f => ["operating-revenue", "net-profit", "net-margin", "revenue-growth", "profit-growth"].includes(f.metric) &&
+    f.basis === "INR" && f.months === 3 && f.periodEnd.endsWith("09-30"));
+  const packet = { ...buildPublicCouncilPacket(financials, cutoff), compactWire: true as const };
+  const margin = financials.find(f => f.metric === "net-margin" && f.periodEnd === "2026-09-30")!;
+  const seen = new Set<string>();
+  t.mock.method(globalThis, "fetch", async (_: URL, init: RequestInit) => {
+    const body = String(init.body), wire = JSON.parse(body), schema = wire.response_format.json_schema;
+    if (!["fundamental", "market", "sceptic"].includes(schema.name)) return new Response(null, {status: 403});
+    assert.ok(Buffer.byteLength(body) < 12_000);
+    assert.ok(!body.includes(margin.id));
+    const sent = JSON.parse(wire.messages[1].content).packet;
+    const reading = sent.interpretations.find((r: {statement: string}) => r.statement.includes("net profit margin") && r.statement.includes("2026-09-30"));
+    assert.ok(reading && reading.id.startsWith("@"));
+    const other = sent.interpretations.find((r: {id: string}) => r.id === "infy-q2");
+    seen.add(schema.name);
+    const answer = {role: schema.name, lead: other.id, test: other.conditionIds[0], counter: reading.id,
+      ...(schema.schema.properties.ground ? {ground: "limits-the-inference"} :
+        {thesis: "Revenue supports a historical business comparison.", assessment: "qualifies", reason: "Net margin qualifies the comparison of operating revenue."})};
+    return Response.json({model: wire.model, choices:[{finish_reason:"stop", message:{content:JSON.stringify(answer)}}]});
+  });
+  const r = await runCouncil(packet);
+  assert.equal(seen.size, 3);
+  assert.equal(r.findings.length, 3, JSON.stringify(r.attempts.map(a => a.outputIssue)));
+  for (const f of r.findings) {
+    assert.equal(f.counterevidence?.readingId, margin.id);
+    assert.ok(f.objectionFactIds.includes(margin.id));
+    assert.ok(packet.conditions?.some(c => c.id === f.conditionId));
+  }
+});
 function mockProvider(t: TestContext) {
   const old = [process.env.CROSSCHECK_MODEL_PROVIDER, process.env.GROQ_API_KEY];
   Object.assign(process.env, { CROSSCHECK_MODEL_PROVIDER: "groq", GROQ_API_KEY: "mock-only-public-routing-test" });
