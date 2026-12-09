@@ -1,0 +1,250 @@
+{
+  "seriesKey": "EXR.D.INR.EUR.SP00.A",
+  "sourceAgency": "European Central Bank (ECB)",
+  "agencyCode": "4F0",
+  "declaredAt": "2026-12-09T18:54:08Z",
+  "protocolSha256": "f07ef10894dfe31ee9ef078e625684a1cb7de6ea503d7fba7552af996d46a89d",
+  "coverage": {
+    "requestedFrom": "2015-01-01",
+    "requestedThrough": "2026-12-09",
+    "observations": 3057,
+    "weekdayClosures": 58,
+    "missingScheduledDates": [],
+    "first": {
+      "TIME_PERIOD": "2015-01-02",
+      "OBS_VALUE": "76.3"
+    },
+    "last": {
+      "TIME_PERIOD": "2026-12-09",
+      "OBS_VALUE": "100.6385"
+    }
+  },
+  "primary": {
+    "firstScoredOrigin": "2015-01-30",
+    "lastSettledDate": "2026-11-17",
+    "settled": 152,
+    "higher": 82,
+    "ties": 0,
+    "settledDirections": "00011101100101011010100001000111111010111100101100010010101001110110111100111001110000101010001000011111011011001110010101110000111101111011110110011000",
+    "priorDirection": 0,
+    "observationsSinceSettlement": 16
+  },
+  "offsets": [
+    {
+      "offset": 0,
+      "n": 151,
+      "higher": 82,
+      "empiricalBrier": 0.2556354635,
+      "constantBrier": 0.25,
+      "priorDirectionBrier": 0.5033112583,
+      "scoredTies": 0
+    },
+    {
+      "offset": 1,
+      "n": 151,
+      "higher": 76,
+      "empiricalBrier": 0.2570402717,
+      "constantBrier": 0.25,
+      "priorDirectionBrier": 0.4900662252,
+      "scoredTies": 0
+    },
+    {
+      "offset": 2,
+      "n": 151,
+      "higher": 77,
+      "empiricalBrier": 0.2569997331,
+      "constantBrier": 0.25,
+      "priorDirectionBrier": 0.5033112583,
+      "scoredTies": 0
+    },
+    {
+      "offset": 3,
+      "n": 151,
+      "higher": 78,
+      "empiricalBrier": 0.2567635825,
+      "constantBrier": 0.25,
+      "priorDirectionBrier": 0.5562913907,
+      "scoredTies": 0
+    },
+    {
+      "offset": 4,
+      "n": 151,
+      "higher": 79,
+      "empiricalBrier": 0.2566852165,
+      "constantBrier": 0.25,
+      "priorDirectionBrier": 0.5562913907,
+      "scoredTies": 0
+    },
+    {
+      "offset": 5,
+      "n": 151,
+      "higher": 74,
+      "empiricalBrier": 0.2566970389,
+      "constantBrier": 0.25,
+      "priorDirectionBrier": 0.5430463576,
+      "scoredTies": 0
+    },
+    {
+      "offset": 6,
+      "n": 151,
+      "higher": 75,
+      "empiricalBrier": 0.2567389146,
+      "constantBrier": 0.25,
+      "priorDirectionBrier": 0.5298013245,
+      "scoredTies": 0
+    },
+    {
+      "offset": 7,
+      "n": 151,
+      "higher": 73,
+      "empiricalBrier": 0.2563904851,
+      "constantBrier": 0.25,
+      "priorDirectionBrier": 0.4768211921,
+      "scoredTies": 0
+    },
+    {
+      "offset": 8,
+      "n": 151,
+      "higher": 73,
+      "empiricalBrier": 0.2567585406,
+      "constantBrier": 0.25,
+      "priorDirectionBrier": 0.5165562914,
+      "scoredTies": 0
+    },
+    {
+      "offset": 9,
+      "n": 151,
+      "higher": 70,
+      "empiricalBrier": 0.2553497539,
+      "constantBrier": 0.25,
+      "priorDirectionBrier": 0.5165562914,
+      "scoredTies": 0
+    },
+    {
+      "offset": 10,
+      "n": 151,
+      "higher": 71,
+      "empiricalBrier": 0.25596722,
+      "constantBrier": 0.25,
+      "priorDirectionBrier": 0.4635761589,
+      "scoredTies": 0
+    },
+    {
+      "offset": 11,
+      "n": 151,
+      "higher": 78,
+      "empiricalBrier": 0.2566376795,
+      "constantBrier": 0.25,
+      "priorDirectionBrier": 0.5033112583,
+      "scoredTies": 0
+    },
+    {
+      "offset": 12,
+      "n": 151,
+      "higher": 72,
+      "empiricalBrier": 0.256011567,
+      "constantBrier": 0.25,
+      "priorDirectionBrier": 0.4900662252,
+      "scoredTies": 0
+    },
+    {
+      "offset": 13,
+      "n": 151,
+      "higher": 80,
+      "empiricalBrier": 0.2565510051,
+      "constantBrier": 0.25,
+      "priorDirectionBrier": 0.5033112583,
+      "scoredTies": 0
+    },
+    {
+      "offset": 14,
+      "n": 151,
+      "higher": 79,
+      "empiricalBrier": 0.2569436239,
+      "constantBrier": 0.25,
+      "priorDirectionBrier": 0.4768211921,
+      "scoredTies": 0
+    },
+    {
+      "offset": 15,
+      "n": 151,
+      "higher": 80,
+      "empiricalBrier": 0.2562105103,
+      "constantBrier": 0.25,
+      "priorDirectionBrier": 0.4834437086,
+      "scoredTies": 0
+    },
+    {
+      "offset": 16,
+      "n": 151,
+      "higher": 80,
+      "empiricalBrier": 0.256406043,
+      "constantBrier": 0.25,
+      "priorDirectionBrier": 0.5099337748,
+      "scoredTies": 0
+    },
+    {
+      "offset": 17,
+      "n": 150,
+      "higher": 82,
+      "empiricalBrier": 0.2550635666,
+      "constantBrier": 0.25,
+      "priorDirectionBrier": 0.5666666667,
+      "scoredTies": 0
+    },
+    {
+      "offset": 18,
+      "n": 150,
+      "higher": 78,
+      "empiricalBrier": 0.2568238058,
+      "constantBrier": 0.25,
+      "priorDirectionBrier": 0.5266666667,
+      "scoredTies": 0
+    },
+    {
+      "offset": 19,
+      "n": 150,
+      "higher": 82,
+      "empiricalBrier": 0.2553533104,
+      "constantBrier": 0.25,
+      "priorDirectionBrier": 0.44,
+      "scoredTies": 0
+    }
+  ],
+  "issueBefore": "2026-12-10T10:00:00.000Z",
+  "receipts": {
+    "series": {
+      "url": "https://data-api.ecb.europa.eu/service/data/EXR/D.INR.EUR.SP00.A?startPeriod=2015-01-01&endPeriod=2026-12-09&format=csvdata",
+      "receivedAt": "2026-12-09T18:59:57.086Z",
+      "httpDate": "Wed, 09 Dec 2026 18:59:55 GMT",
+      "lastModified": "Wed, 9 Dec 2026 14:57:02 GMT",
+      "bytes": 655776,
+      "sha256": "0f3a7a50180f5c626408384821737482b8bf77fc69b3ab33398ea9cf646984f9"
+    },
+    "first": {
+      "url": "https://data-api.ecb.europa.eu/service/data/EXR/D.INR.EUR.SP00.A?startPeriod=2015-01-01&endPeriod=2026-12-09&firstNObservations=1&format=csvdata",
+      "receivedAt": "2026-12-09T19:00:17.283Z",
+      "httpDate": "Wed, 09 Dec 2026 19:00:17 GMT",
+      "lastModified": "Wed, 9 Dec 2026 14:57:02 GMT",
+      "bytes": 537,
+      "sha256": "d2e3bb0f05129aec8630f911a4f114550919618b4d39d10e8c31d4853629828d"
+    },
+    "last": {
+      "url": "https://data-api.ecb.europa.eu/service/data/EXR/D.INR.EUR.SP00.A?startPeriod=2015-01-01&endPeriod=2026-12-09&lastNObservations=1&format=csvdata",
+      "receivedAt": "2026-12-09T19:00:33.117Z",
+      "httpDate": "Wed, 09 Dec 2026 19:00:33 GMT",
+      "lastModified": "Wed, 9 Dec 2026 14:57:02 GMT",
+      "bytes": 542,
+      "sha256": "c3af9e966ae2105ce6c3fc9de14c5ef41c2043f4aeaf6b82a08d64c86161796a"
+    },
+    "agency": {
+      "url": "https://data-api.ecb.europa.eu/service/codelist/ECB/CL_ORGANISATION/1.0",
+      "receivedAt": "2026-12-09T18:59:39.804Z",
+      "httpDate": "Wed, 09 Dec 2026 18:59:39 GMT",
+      "lastModified": null,
+      "bytes": 190393,
+      "sha256": "e68309d4ce9d2839e9c621a2ec3d40b44a1ae0026a8dddda9743d2f877bd7226"
+    }
+  },
+  "availableAt": "2026-12-09T19:00:33.133Z"
+}
