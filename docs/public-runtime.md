@@ -6,6 +6,8 @@
 
 Set these **server-side** on every instance. Do not use a `NEXT_PUBLIC_` prefix.
 
+With the Vercel Marketplace Upstash integration, production can use its injected `KV_REST_API_URL` and writable `KV_REST_API_TOKEN` directly. If either `UPSTASH_REDIS_REST_*` setting below is provided, both must come from that database. The read-only token is never a substitute.
+
 | Setting | Value / purpose |
 |---|---|
 | `CROSSCHECK_DEPLOYMENT_SCOPE` | `public` on the public service. |

@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomUUID } from "node:crypto";
+import { redisRestCredentials } from "./redis-config.ts";
 import { constants } from "node:fs";
 import { link, mkdir, open, unlink } from "node:fs/promises";
 import { join } from "node:path";
@@ -182,9 +183,8 @@ function redisEvaluator(): Evaluate | null {
   const dev = (env.NODE_ENV === "test" || env.NODE_ENV === "development") &&
     ![env.VERCEL, env.VERCEL_ENV, env.AWS_LAMBDA_FUNCTION_NAME, env.NETLIFY, env.K_SERVICE,
       env.FUNCTIONS_WORKER_RUNTIME, env.CF_PAGES].some(Boolean);
-  const address = env.UPSTASH_REDIS_REST_URL;
-  const token = env.UPSTASH_REDIS_REST_TOKEN?.trim();
-  if (dev && address === undefined && env.UPSTASH_REDIS_REST_TOKEN === undefined) return null;
+  const { address, token } = redisRestCredentials(env);
+  if (dev && address === undefined && token === undefined) return null;
   if (!address || !token || !URL.canParse(address)) return deny("configuration");
   const url = new URL(address);
   const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);

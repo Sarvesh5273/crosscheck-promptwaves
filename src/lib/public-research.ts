@@ -6,6 +6,7 @@ import { factsAt, type PublicFact } from "./public-registry.ts";
 import { verifyPublicSubmission, reviewOfficialDocument, type ShockClaim } from "./public-shock.ts";
 import { acquirePublicReference, canonicalPublicReference } from "./public-acquisition.ts";
 import { acquireBisReference, isBisReference } from "./public-bis.ts";
+import { redisRestCredentials } from "./redis-config.ts";
 import { portableFact, portableLibrary } from "./public-rights.ts";
 import { buildPublicCouncilPacket } from "./public-council.ts";
 import { councilProviderPlan, councilWorkKey, prepareCouncilRevision, planCouncilRevision, runCouncil,
@@ -197,7 +198,8 @@ async function reviewCouncil(state: State): Promise<Council> {
     return unavailable("Inference unavailable: the operator has not enabled a funded public provider. No model call was made.");
   }
   // Even on localhost the public dispatcher requires the shared authorization ledger.
-  if (!process.env.UPSTASH_REDIS_REST_TOKEN || !process.env.UPSTASH_REDIS_REST_URL) {
+  const redis = redisRestCredentials();
+  if (!redis.token || !redis.address) {
     return unavailable("Inference unavailable: shared spend authorization is not configured. No model call was made.");
   }
   const plan = await councilProviderPlan();

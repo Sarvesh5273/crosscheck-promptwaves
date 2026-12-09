@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { redisRestCredentials } from "./redis-config.ts";
 import { groqPricing, type CouncilAttempt, type CouncilProvider, type CouncilResult } from "./council.ts";
 
 type Plan = Pick<CouncilProvider, "kind" | "models"> | null;
@@ -108,9 +109,8 @@ export function deploymentScope(): "public" | "private" {
 }
 
 function fleetStore(required: boolean) {
-  const address = process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.UPSTASH_REDIS_REST_TOKEN?.trim();
-  if (!required && address === undefined && process.env.UPSTASH_REDIS_REST_TOKEN === undefined) return null;
+  const { address, token } = redisRestCredentials();
+  if (!required && address === undefined && token === undefined) return null;
   if (!address || !token || !URL.canParse(address)) return deny("configuration");
   const url = new URL(address);
   const local = ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname);
