@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { researchClock } from "./clock.ts";
-import { councilProviderPlan, runCouncil, planCouncilRevision, type CouncilResult, type CouncilProvider, type CouncilAttempt } from "./council.ts";
+import { councilProviderPlan, councilWorkKey, prepareCouncilRevision, runCouncil, planCouncilRevision, type CouncilResult, type CouncilProvider, type CouncilAttempt } from "./council.ts";
 import { refreshLiveCompanyFeed, type CompanyFeed } from "./company-feed.ts";
 import { refreshMarket, type MarketRefresh } from "./market-refresh.ts";
 import { liveObservations } from "./live-observations.ts";
@@ -14,6 +14,7 @@ const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(valu
 type Packet = ReturnType<typeof buildPacket>;
 export type AnalysisReport = Packet & {
   id: string; runId: string; deskHash: string; capturedAt: string; completedAt: string;
+  parentReportId?: string | null;
   deskOpenedAt: string; forecastId: string | null; providerKey: string; inputHash: string;
   quotaWaitMs: number;
   stageWaits?: { stage: CouncilAttempt["stage"]; ms: number }[];
@@ -111,9 +112,9 @@ export function stageAdmission(previous?: Pick<AnalysisReport, "council" | "comp
   };
 }
 
-async function infer(runId: string, inputHash: string, packet: Packet["packet"], prior: AnalysisReport | undefined,
+async function infer(runId: string, parentId: string | null, packet: Packet["packet"], prior: AnalysisReport | undefined,
   plan: CouncilProvider | null, needed: Stage[], progress: (message: string) => void) {
-  const workKey = `${runId}:${inputHash}`;
+  const workKey = councilWorkKey(runId, parentId, plan, packet);
   const existing = pending.get(workKey);
   if (existing) {
     progress("Joining the in-flight review of this signed evidence.");
@@ -132,7 +133,7 @@ async function infer(runId: string, inputHash: string, packet: Packet["packet"],
       intervals.push({ stage, start, end: performance.now() });
     }
     const council = await withHostedBudget(plan, permit =>
-      runCouncil(packet, prior?.council, (stage, event) => progress(`${stage}: ${event}`), permit, admit), needed);
+      runCouncil(packet, prior?.council, (stage, event) => progress(`${stage}: ${event}`), permit, admit, plan?.fingerprint ?? null), needed);
     let last = 0, waiting = 0;
     for (const { start, end } of intervals.sort((a,b) => a.start - b.start)) {
       waiting += Math.max(0, end - Math.max(start, last)); last = Math.max(last, end);
@@ -194,21 +195,17 @@ export async function analyze(input: AnalysisInput, key: Buffer, listener?: Prog
   const providerKey = hash(plan);
   const inputHash = hash([protocol, providerKey, desk.current.hash, approved]);
   const sameInput = previous?.inputHash === inputHash;
-  const reused = sameInput && previous.council.status === "complete";
+  const packet = prepareCouncilRevision(approved.packet, previous?.packet);
+  const prior = previous?.providerKey === providerKey ? previous : undefined;
+  const needed = planCouncilRevision(packet, prior?.council, plan?.fingerprint);
+  const reused = sameInput && previous.council.status === "complete" && !!plan && !needed.length;
   if (reused && input.operation === "run") {
     progress("All decision and provider dependencies match; returning the signed report.");
     return { report: previous, token: input.reportToken!, reused: true, callsThisRequest: 0 };
   }
-  const changed = previous ? approved.packet.evidence.filter(fact => !previous.packet.evidence.some(
-    old => old.id === fact.id && old.statement === fact.statement && old.digest === fact.digest
-  )).map(fact => fact.id) : [];
-  const packet = sameInput ? previous.packet :
-    changed.length ? { ...approved.packet, changedEvidenceIds: changed } : approved.packet;
-  const prior = previous?.providerKey === providerKey ? previous : undefined;
-  const needed = planCouncilRevision(packet, prior?.council, plan?.fingerprint);
   const { council, shared, quotaWaitMs, stageWaits } = reused ? { council: previous.council, quotaWaitMs: previous.quotaWaitMs ?? 0,
     stageWaits: previous.stageWaits ?? [], shared: true }
-    : await infer(run.runId, inputHash, packet, prior, plan, needed, progress);
+    : await infer(run.runId, previous?.id ?? null, packet, prior, plan, needed, progress);
   const observationAudit = live.feed.items.map(item => {
     const verdict = council.verdict?.issuerDispositions?.find(v => v.evidenceId === item.eventId);
     if (verdict) return { id: item.eventId, status: verdict.materiality, reason: verdict.reason };
@@ -233,7 +230,7 @@ export async function analyze(input: AnalysisInput, key: Buffer, listener?: Prog
   const completedAt = new Date().toISOString();
   const content = {
     ...approved, packet: reused ? previous.packet : packet, ...live, council, observationAudit, stageWaits, quotaWaitMs, completedAt, runId: run.runId, deskOpenedAt: run.openedAt,
-    forecastId: run.forecastId, deskHash: desk.current.hash, providerKey, inputHash,
+    parentReportId: previous?.id ?? null, forecastId: run.forecastId, deskHash: desk.current.hash, providerKey, inputHash,
   };
   const report: AnalysisReport = { ...content, id: hash(content) };
   return {

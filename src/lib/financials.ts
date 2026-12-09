@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
+import { reconcileProfitChange } from "./profit-bridge.ts";
 import type { ApprovedObservation } from "./research-packet.ts";
 
 const labels = {
@@ -236,9 +238,8 @@ export function earningsBridge(financials: { rows: FinancialRows }, period: "qua
   });
   const [revenue, other, expense, currentTax, deferredTax, profit] = terms;
   const taxChange = currentTax.change + deferredTax.change;
-  const reconciled = revenue.change + other.change - expense.change - taxChange;
-  if (reconciled !== profit.change) throw new Error("Profit change does not reconcile to income, expenses and signed tax.");
-  return { terms, taxChange, change: profit.change, formula: `${revenue.change} + (${other.change}) − (${expense.change}) − (${taxChange}) = ${profit.change}` };
+  const change = reconcileProfitChange(revenue.change, other.change, expense.change, taxChange, profit.change);
+  return { terms, taxChange, change, formula: `${revenue.change} + (${other.change}) − (${expense.change}) − (${taxChange}) = ${change}` };
 }
 
 function formatted(metric: FinancialMetric) {
@@ -257,7 +258,7 @@ function relativeTo(change: number) {
 }
 
 /** Only dated, reviewed quarter facts enter the council. Each citation joins inputs to the original cells. */
-export function financialObservations(asOf?: string, financials: InfosysFinancials = infosysFinancials()): ApprovedObservation[] {
+function pinnedObservations(asOf: string | undefined, financials: InfosysFinancials, forPacket: boolean): ApprovedObservation[] {
   const { receipt } = financials;
   if (!validDay(receipt.published) || (asOf !== undefined && (!validDay(asOf) || asOf < receipt.published))) return [];
   if (!/^[a-f0-9]{64}$/.test(receipt.source.sha256)) throw new Error("Invalid financial source digest");
@@ -265,6 +266,10 @@ export function financialObservations(asOf?: string, financials: InfosysFinancia
   // coordinates and period headers. Cached metrics are unnecessary for reproducing an atom.
   const rows = extractFinancialRows({ ...receipt, rows: Object.values(financials.rows) });
   const quarter = periodMetrics(rows, "quarter", "priorQuarter");
+  if (forPacket && !isDeepStrictEqual(financials.metrics, { quarter, halfYear: periodMetrics(rows, "halfYear", "priorHalfYear") })) {
+    throw new Error("Cached financial metrics do not match the printed cells.");
+  }
+  const direction = (n: number) => n > 0 ? "up" as const : n < 0 ? "down" as const : "flat" as const;
   const origin = { category: "filing" as const, sourceDigest: receipt.source.sha256 };
   const period = `${receipt.columns.quarter.header} ${receipt.columns.quarter.year}`;
   const comparison = `${period} versus the same quarter in ${receipt.columns.priorQuarter.year}`;
@@ -287,6 +292,9 @@ export function financialObservations(asOf?: string, financials: InfosysFinancia
   if (profitGrowth.value !== null && revenueGrowth.value !== null) {
     observations.push({
       ...origin, id: "profit_growth",
+      trends: [{ metric: "profit", direction: direction(profitGrowth.value) }, { metric: "revenue", direction: direction(revenueGrowth.value) }],
+      growthComparison: { left: "profit", right: "revenue", relation: profitGrowth.value > revenueGrowth.value ? "higher" :
+        profitGrowth.value < revenueGrowth.value ? "lower" : "equal" },
       statement: `${comparison}: consolidated profit for the period was ${amounts(rows.profit)}. Profit ${growthDescription(profitGrowth.value)}; revenue from operations ${growthDescription(revenueGrowth.value)}.`,
       reading: `The year-over-year percentage change in group profit was ${relativeTo(profitGrowth.value - revenueGrowth.value)} the change in revenue from operations.`,
       limitation: "Profit includes non-controlling interests and tax; it is not profit solely attributable to owners or a cash-flow measure.",
@@ -297,6 +305,7 @@ export function financialObservations(asOf?: string, financials: InfosysFinancia
   if (margin.change.value !== null) {
     observations.push({
       ...origin, id: "profit_margin",
+      trends: [{ metric: "margin", direction: direction(margin.change.value) }],
       statement: `${comparison}: profit for the period divided by revenue from operations was ${formatted(margin.current)} versus ${formatted(margin.prior)}, a change of ${formatted(margin.change)}.`,
       reading: `After-tax group profit per rupee of operating revenue was ${relativeTo(margin.change.value)} its year-earlier level.`,
       limitation: "This net margin includes other income, finance cost and tax. The ratio does not isolate operating efficiency or identify a cause.",
@@ -307,6 +316,7 @@ export function financialObservations(asOf?: string, financials: InfosysFinancia
   if (expenseGrowth.value !== null && expenseRatio.change.value !== null) {
     observations.push({
       ...origin, id: "expense_growth",
+      trends: [{ metric: "expenses", direction: direction(expenseGrowth.value) }],
       statement: `${comparison}: consolidated total expenses were ${amounts(rows.expenses)}. Expenses ${growthDescription(expenseGrowth.value)}. Total expenses / revenue from operations was ${formatted(expenseRatio.current)} versus ${formatted(expenseRatio.prior)}.`,
       reading: `Total expenses as a share of operating revenue were ${relativeTo(expenseRatio.change.value)} their year-earlier level.`,
       limitation: "Total expenses include finance cost. Their ratio to operating revenue is not the complement of the after-tax profit margin.",
@@ -328,5 +338,26 @@ export function financialObservations(asOf?: string, financials: InfosysFinancia
       sources: top.map(({ share }) => cite(share)),
     });
   }
+  if (forPacket) {
+    const bridge = earningsBridge({ rows });
+    observations.push({
+      ...origin, id: "profit_bridge",
+      statement: `September-quarter year-over-year group profit change, INR crore: change in revenue + other income change − expense change − net tax change: ${bridge.formula}.`,
+      reading: "Other income and tax also enter after-tax profit. Net margin does not isolate operating efficiency.",
+      limitation: "This is an accounting reconciliation, not evidence of why customers, employees or tax authorities acted.",
+      invalidatedBy: "A correction to a comparable income, expense or signed tax cell changes the reconciled profit difference.",
+      sources: [{ label: "Infosys consolidated Ind AS · profit change reconciliation", url: receipt.url,
+        locator: `Three months ended ${receipt.columns.quarter.end} / ${receipt.columns.priorQuarter.end} (₹ crore): ${bridge.terms.map(t =>
+          `${t.label}: ${t.current.printed} / ${t.prior.printed}`).join("; ")}. Signed current + deferred tax. ${bridge.formula}.` }],
+    });
+  }
   return observations;
+}
+
+export function financialObservations(asOf?: string, financials: InfosysFinancials = infosysFinancials()) {
+  return pinnedObservations(asOf, financials, false);
+}
+
+export function financialPacketObservations(asOf: string, financials: InfosysFinancials) {
+  return pinnedObservations(asOf, financials, true);
 }

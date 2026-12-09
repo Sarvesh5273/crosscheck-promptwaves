@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
-import { planCouncilRevision, runCouncil, type CouncilResult, type ResearchPacket } from "../src/lib/council.ts";
+import { planCouncilRevision, prepareCouncilRevision, runCouncil, type CouncilResult, type ResearchPacket } from "../src/lib/council.ts";
 
 // Artificial packets and mock provider replies for protocol and manipulation tests.
 const stages = ["fundamental", "market", "sceptic", "rebuttal", "judge"];
@@ -127,6 +127,40 @@ function revised() {
   p.evidence.find(e => e.id === "policy_path")!.statement = "Further comparable rate observations establish a policy path.";
   return p;
 }
+
+test("a correction and a withdrawal are relative to the signed parent; a withdrawn ID is assessed but never cited", async t => {
+  const next = structuredClone(packet);
+  next.evidence = next.evidence.filter(f => f.id !== "alignment");
+  next.interpretations = next.interpretations!.filter(r => r.id !== "alignment");
+  next.conditions = next.conditions!.filter(c => c.id !== "check_alignment");
+  next.evidence.find(f => f.id === "revenue")!.digest = "3".repeat(64);
+  const revised = prepareCouncilRevision(next, packet);
+  assert.deepEqual(revised.changedEvidenceIds, ["revenue"]);
+  assert.deepEqual(revised.correctedEvidenceIds, ["revenue"]);
+  assert.deepEqual(revised.withdrawnEvidenceIds, ["alignment"]);
+  assert.deepEqual(prepareCouncilRevision(next, revised), revised);
+  const restored = prepareCouncilRevision(packet, revised);
+  assert.deepEqual(restored.changedEvidenceIds, ["revenue", "alignment"]);
+  assert.deepEqual(restored.correctedEvidenceIds, ["revenue"]);
+  assert.equal(restored.withdrawnEvidenceIds, undefined);
+  let omit = false;
+  simulate(t, (stage, answer, w) => {
+    if (stage !== "judge") return;
+    const { packet: wire } = JSON.parse(w.messages[1].content);
+    assert.deepEqual(wire.withdrawnEvidenceIds, ["alignment"]);
+    assert.deepEqual(wire.correctedEvidenceIds, ["revenue"]);
+    assert.ok(!wire.evidence.some((f: {id: string}) => f.id === "alignment"));
+    answer.revision = { evidenceId: "revenue", assessment: "The revenue observation supports the business comparison." };
+    if (!omit) answer.withdrawals = { alignment: "effect-unresolved" };
+  });
+  const result = await runCouncil(revised);
+  assert.equal(result.status, "complete");
+  assert.equal(result.verdict!.withdrawals![0].evidenceId, "alignment");
+  assert.ok(!result.verdict!.factIds.includes("alignment"));
+  assert.deepEqual(result.verdict!.correctedEvidenceIds, ["revenue"]);
+  omit = true;
+  assert.equal((await runCouncil(revised)).issue, "judge-incomplete");
+});
 
 test("independent packets keep competing operating metrics and forecast diagnostics; every issuer observation gets a cited judge decision", async t => {
   const calls = simulate(t);
@@ -764,6 +798,32 @@ function datedComparison() {
   changed.changedEvidenceIds = [f.id];
   return { p, changed };
 }
+
+test("converging context revisions retain the verdict and source hashes of their own branch", async t => {
+  const { p, changed } = datedComparison();
+  let rationale = "Revenue supports a business comparison.";
+  const calls = simulate(t, (stage, answer, wire) => {
+    if (stage !== "judge") return;
+    if (wire.response_format.json_schema.schema.properties.amendment) {
+      Object.assign(answer, { amendment: "maintain", changes: { policy_path: { scope: "historical-comparison",
+        assessment: "The policy comparison provides historical risk context." } } });
+    } else answer.rationale = rationale;
+  });
+  const left = await runCouncil(p);
+  rationale = "Revenue gives a narrower business comparison.";
+  const right = await runCouncil(p);
+  assert.notEqual(left.verdict!.rationale, right.verdict!.rationale);
+  const children = await Promise.all([runCouncil(changed, left), runCouncil(changed, right)]);
+  assert.equal(children[0].packetHash, children[1].packetHash);
+  for (const [i, parent] of [left, right].entries()) {
+    const judge = parent.stageReceipts!.find(r => r.stage === "judge")!;
+    assert.equal(children[i].amendment!.priorVerdictHash, judge.outputHash);
+    assert.equal(children[i].verdict!.rationale, parent.verdict!.rationale);
+    assert.deepEqual(children[i].attempts.map(a => a.stage), ["judge"]);
+  }
+  assert.notEqual(children[0].stageReceipts!.at(-1)!.inputHash, children[1].stageReceipts!.at(-1)!.inputHash);
+  assert.equal(calls.length, 12);
+});
 
 test("a fresh concise amendment presents prior disagreement, compares old/new observations, and explicitly retains the actual prior decisions", async t => {
   const { p, changed } = datedComparison();

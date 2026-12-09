@@ -22,10 +22,13 @@ const packetSchema = z.strictObject({
   evidence: z.array(atom.extend({ category: z.enum(["filing", "policy", "price", "forecast", "risk", "news"]),
     administrative: z.boolean().optional(), contextOnly: z.boolean().optional(), trends: z.array(trend).max(5).optional(), growthComparison: growthComparison.optional(),
     issuerScope: z.enum(["collaboration", "capability-assessment", "share-allotment", "investor-meeting", "publication"]).optional(),
-    digest: z.string().regex(/^[a-f0-9]{64}$/).optional() })).min(1).max(48),
+    supersedes: id.optional(), digest: z.string().regex(/^[a-f0-9]{64}$/).optional() })).min(1).max(48),
   reviewObservationIds: z.array(id).max(48).optional(),
   quantitativeMode: z.literal("reported-comparisons").optional(),
+  judgeRequestByteLimit: z.number().int().positive().max(32_768).optional(),
   changedEvidenceIds: z.array(id).max(48).optional(),
+  correctedEvidenceIds: z.array(id).max(48).optional(),
+  withdrawnEvidenceIds: z.array(id).max(48).optional(),
   interpretations: z.array(interpretation).min(1).max(24).optional(),
   conditions: z.array(atom).min(1).max(32).optional(),
 });
@@ -36,7 +39,7 @@ const roles = ["fundamental", "market", "sceptic"] as const;
 export type AnalystRole = typeof roles[number];
 type Stage = AnalystRole | "rebuttal" | "judge";
 const stages: Stage[] = [...roles, "rebuttal", "judge"];
-const promptVersion = "council-v12-finance-comparisons";
+const promptVersion = "council-v13-evidence-revisions";
 const synthesisAttribution = "model-selected synthesis; source-rendered wording" as const;
 const sha256 = (data: unknown) => createHash("sha256").update(JSON.stringify(data)).digest("hex");
 const assessments = ["challenges", "qualifies", "no-contradiction"] as const;
@@ -75,6 +78,9 @@ export type CouncilVerdict = {
   synthesisSelection?: { basisUse: "supports" | "limits"; dissentOrigin: { role: AnalystRole; interpretationId: string } | null;
     revisionEffect: keyof typeof revisionEffects | null };
   revision: { evidenceId: string; assessment: string } | null;
+  correctedEvidenceIds?: string[];
+  corrections?: { evidenceId: string; assessment: string }[];
+  withdrawals?: { evidenceId: string; assessment: string }[];
   reservation: { role: AnalystRole; objectionId: string; factIds: string[]; text: string } | null;
   dissentOrigins: { role: AnalystRole; interpretationId: string; factIds: string[] }[];
   issuerDispositions?: { evidenceId: string; materiality: "material" | "immaterial" | "unresolved";
@@ -136,6 +142,7 @@ export type CouncilResult = {
   status: "complete" | "partial" | "invalid" | "unavailable";
   issue: "invalid-packet" | "not-configured" | "invalid-config" | "analyst-incomplete" |
     "rebuttal-incomplete" | "judge-incomplete" | null;
+  inputLimit?: { stage: "judge"; requestBytes: number; maxBytes: number };
   provider: CouncilProvider | null;
   startedAt: string; elapsedMs: number; attempts: CouncilAttempt[];
   packetHash: string | null; inputEvidenceIds: string[];
@@ -149,6 +156,36 @@ export type CouncilResult = {
 const unique = <T>(values: T[]) => [...new Set(values)];
 const distinct = (values: string[]) => unique(values).length === values.length;
 type Reading = z.infer<typeof interpretation>;
+
+/** Compare the effective inputs to the particular signed parent. Removed ids are
+ * named separately: their former statements are no longer eligible citations. */
+export function prepareCouncilRevision(next: ResearchPacket, parent?: ResearchPacket): ResearchPacket {
+  const base = (p: ResearchPacket) => {
+    const { changedEvidenceIds: _changed, correctedEvidenceIds: _corrected, withdrawnEvidenceIds: _withdrawn, ...rest } = p;
+    return rest;
+  };
+  const packet = base(next);
+  if (!parent) return packet;
+  if (sha256(packet) === sha256(base(parent))) return parent;
+  const dependency = (p: ResearchPacket, f: ResearchPacket["evidence"][number]) => {
+    const readings = p.interpretations?.filter(r => r.factIds.includes(f.id)) ?? [];
+    return sha256([f, readings, p.conditions?.filter(c => readings.some(r => r.conditionIds.includes(c.id))),
+      p.reviewObservationIds?.includes(f.id)]);
+  };
+  const before = new Map(parent.evidence.map(f => [f.id, dependency(parent, f)]));
+  const changed = packet.evidence.filter(f => before.get(f.id) !== dependency(packet, f));
+  const corrected = changed.filter(f => before.has(f.id) || (f.supersedes && before.has(f.supersedes)));
+  const withdrawn = parent.evidence.filter(old => !packet.evidence.some(f => f.id === old.id));
+  return { ...packet, ...(changed.length && { changedEvidenceIds: changed.map(f => f.id) }),
+    ...(corrected.length && { correctedEvidenceIds: corrected.map(f => f.id) }),
+    ...(withdrawn.length && { withdrawnEvidenceIds: withdrawn.map(f => f.id) }) };
+}
+
+/** A full run can join another request only under the same authenticated parent
+ * and session, even when two branches have converged on identical current facts. */
+export function councilWorkKey(sessionId: string, parentReceiptId: string | null, provider: CouncilProvider | null, packet: ResearchPacket) {
+  return sha256([sessionId, parentReceiptId, promptVersion, provider?.kind, provider?.fingerprint, provider?.models, packet]);
+}
 
 function approved(input: ResearchPacket) {
   // Strict at every level. In particular, do not serialize a wider workflow object with feed metadata.
@@ -175,6 +212,9 @@ function approved(input: ResearchPacket) {
   }
   const changed = packet.changedEvidenceIds ?? [];
   if (!distinct(changed) || !changed.every(id => factIds.includes(id))) throw new Error("Invalid revision references");
+  const corrected = packet.correctedEvidenceIds ?? [], withdrawn = packet.withdrawnEvidenceIds ?? [];
+  if (!distinct(corrected) || corrected.some(id => !changed.includes(id)) ||
+      !distinct(withdrawn) || withdrawn.some(id => factIds.includes(id))) throw new Error("Invalid correction or withdrawal");
   if (packet.reviewObservationIds && (!distinct(packet.reviewObservationIds) || !packet.reviewObservationIds.every(
     id => packet.evidence.some(e => e.id === id && (e.category === "news" || e.category === "filing"))
   ) || packet.evidence.some(e => e.id.startsWith("infy-event-") && !packet.reviewObservationIds!.includes(e.id)))) {
@@ -211,7 +251,8 @@ function revisionBasis({ packet, readings }: Evidence): RevisionBasis {
   const contextConditions = new Set(all.filter(r => !currentReadings.includes(r)).flatMap(r => r.conditionIds));
   const currentConditions = new Set(currentReadings.flatMap(r => r.conditionIds));
   return {
-    currentEvidenceHash: sha256([packet.company, packet.asOf, packet.evidence.filter(f => !contextIds.has(f.id)), currentReadings,
+    currentEvidenceHash: sha256([packet.company, packet.asOf, packet.quantitativeMode, packet.judgeRequestByteLimit,
+      packet.evidence.filter(f => !contextIds.has(f.id)), currentReadings,
       packet.conditions.filter(c => !contextConditions.has(c.id) || currentConditions.has(c.id)), packet.reviewObservationIds ?? null]),
     context: contextFacts.map(f => {
       const linked = all.filter(r => r.factIds.includes(f.id));
@@ -544,9 +585,11 @@ const findingWire = z.strictObject({ role: id, position: z.string().max(300), th
 // compare a directional frequency with its benchmark/offset tests, not an unrelated headline.
 function analystReadings(role: AnalystRole, evidence: Evidence) {
   const { packet, eligibleReadings: all } = evidence;
-  const publications = new Set(packet.reviewObservationIds ?? []);
   const subject = (e: ResearchPacket["evidence"][number]) => {
-    if (e.category === "news" || publications.has(e.id) || e.id.startsWith("infy-event-")) return "publication";
+    // A materiality review is orthogonal to subject. Even when *every* item
+    // requires a disposition, a measured filing still belongs with the financials.
+    if (e.category === "news" || e.issuerScope || e.administrative || e.id.startsWith("infy-event-") ||
+        (e.category === "filing" && publicationSubjects.some(([topic]) => topic.test(e.statement)))) return "publication";
     if (e.category === "policy" || e.id === "paper_stress") return "macro";
     if (e.category === "filing") return "business";
     return "market";
@@ -752,16 +795,33 @@ const revisionEffects = {
 } as const;
 const effectCodes = Object.keys(revisionEffects) as (keyof typeof revisionEffects)[];
 const revisionEffect = z.enum(effectCodes);
+const withdrawalEffects = {
+  "removed-support": "The judge found that withdrawing this observation removes support for the thesis.",
+  "removed-limit": "The judge found that withdrawing this observation removes a qualification.",
+  "no-material-impact": "The judge found no material effect from this withdrawal.",
+  "effect-unresolved": "The judge left the effect of this withdrawal unresolved.",
+} as const;
+const withdrawalEffect = z.enum(Object.keys(withdrawalEffects) as (keyof typeof withdrawalEffects)[]);
 const issuerCode = z.enum(Object.keys(issuerReasons) as (keyof typeof issuerReasons)[]);
 const naturalVerdict = z.strictObject({ role: z.literal("judge"), resolution: z.string().max(400), leadId: id, reasonId: id,
   rationale: rationaleText, reservation: z.strictObject({ role: z.enum(roles), text: shortText }).nullable(), dissent: shortText.nullable(),
   revision: z.strictObject({ evidenceId: id, assessment: shortText }).optional(), issuer: z.record(id, issuerCode).optional(),
-  contextEffects: z.record(id, revisionEffect).optional() });
+  contextEffects: z.record(id, revisionEffect).optional(), corrections: z.record(id, revisionEffect).optional(),
+  withdrawals: z.record(id, withdrawalEffect).optional() });
 type VerdictSelection = z.infer<typeof naturalVerdict>;
 
 function judgeRequest(findings: CouncilFinding[], rebuttal: CouncilRebuttal, evidence: Evidence, basis = revisionBasis(evidence)): Request<CouncilVerdict> {
   const { readings } = evidence;
   const changed = evidence.packet.changedEvidenceIds ?? [];
+  const withdrawn = evidence.packet.withdrawnEvidenceIds ?? [];
+  const corrected = evidence.packet.correctedEvidenceIds ?? [];
+  const separateCorrections = changed.length > 1 ? corrected : [];
+  const correctionFields: Record<string, Schema> = separateCorrections.length ? {
+    corrections: object(Object.fromEntries(separateCorrections.map(id => [id, choice(effectCodes)]))),
+  } : {};
+  const withdrawalFields: Record<string, Schema> = withdrawn.length ? {
+    withdrawals: object(Object.fromEntries(withdrawn.map(id => [id, choice(withdrawalEffect.options)]))),
+  } : {};
   const historical = [...evidence.contextIds];
   const changedContext = changed.filter(id => evidence.contextIds.has(id));
   // A sole change already has a mandatory independent revision assessment.
@@ -797,7 +857,7 @@ function judgeRequest(findings: CouncilFinding[], rebuttal: CouncilRebuttal, evi
     return { fact, key, options };
   });
   const advocated = unique([...findings.map(f => f.thesisId),
-    ...(rebuttal.relation === "qualifies" ? [] : [rebuttal.explanationId])]);
+    ...(rebuttal.relation === "challenges" ? [rebuttal.explanationId] : [])]);
   const conflicts = (a: string, b: string) => opposes(readings.get(a)!, readings.get(b)!) ||
     (rebuttal.relation === "challenges" && ((a === rebuttal.targetThesisId && b === rebuttal.explanationId) ||
       (b === rebuttal.targetThesisId && a === rebuttal.explanationId)));
@@ -826,6 +886,8 @@ function judgeRequest(findings: CouncilFinding[], rebuttal: CouncilRebuttal, evi
     instruction: "Judge independently. Choose a resolution (supported readings joined by +), lead and compatible reason. Cite a counter-reading as reason if using its measure. Reserve actual material objections; dissent only for excluded incompatible views." +
       (historical.length ? " Context-only observations describe historical comparisons, not new current events." : "") +
       (changed.length ? " Assess the changed observation's effect, if any." : "") +
+      (corrected.length ? " Assess corrected evidence using the new versions." : "") +
+      (withdrawn.length ? " Assess each withdrawal using only the remaining evidence. A withdrawn ID cannot be cited as support." : "") +
       (issuerIds.length ? " For each issuer item choose its evidentiary use, exclusion, or unresolved impact in this conclusion. Publication alone does not establish earnings." : ""),
     context: {
       findings: findings.map(f => ({ role: f.role, thesisId: f.thesisId, thesis: f.thesis, check: f.conditionId, counter: reviewFinding(f).counter,
@@ -837,13 +899,13 @@ function judgeRequest(findings: CouncilFinding[], rebuttal: CouncilRebuttal, evi
     schema: object({ role: choice(["judge"]), resolution: choice(keys), leadId: choice(advocated), reasonId: choice(reasonIds),
       rationale: judgeProse, reservation: reservationSchema, dissent: resolutions.length > 1 ? prose : { type: "null" },
       ...(changed.length ? { revision: object({ evidenceId: choice(changed), assessment: prose }) } : {}),
-      ...issuerFields, ...contextFields }),
+       ...issuerFields, ...contextFields, ...correctionFields, ...withdrawalFields }),
     decode(value) {
       return adjudicate(naturalVerdict.parse(value));
     },
     synthesisRepair() {
       const origins = findings.map(f => ({ role: f.role, interpretationId: f.thesisId }));
-      if (!origins.some(o => o.role === rebuttal.analyst && o.interpretationId === rebuttal.explanationId)) {
+      if (rebuttal.relation === "challenges" && !origins.some(o => o.role === rebuttal.analyst && o.interpretationId === rebuttal.explanationId)) {
         origins.push({ role: rebuttal.analyst, interpretationId: rebuttal.explanationId });
       }
       // A single constrained decision binds support, lead, compatible basis and
@@ -862,12 +924,14 @@ function judgeRequest(findings: CouncilFinding[], rebuttal: CouncilRebuttal, evi
         context: { ...request.context, decisions: { resolutions: aliases("r", resolutions), leads: aliases("l", advocated),
           bases: aliases("b", reasonIds), dissentOrigins: aliases("d", origins) } },
         schema: object({ role: choice(["judge"]), decision: choice(options.map(o => o.key)), basisUse: choice(["supports", "limits"]),
-          critique: choice(["none", ...objections.map(f => f.role)]), ...issuerFields, ...contextFields,
+          critique: choice(["none", ...objections.map(f => f.role)]), ...issuerFields, ...contextFields, ...correctionFields, ...withdrawalFields,
           ...(changed.length ? { revision: object({ evidenceId: choice(changed), effect: choice(effectCodes) }) } : {}) }),
         decode(value) {
           const picked = z.strictObject({ role: z.literal("judge"), decision: z.string().max(64), basisUse: z.enum(["supports", "limits"]),
             critique: z.enum(["none", ...roles]), issuer: z.record(id, issuerCode).optional(),
-            contextEffects: z.record(id, revisionEffect).optional(), revision: z.strictObject({ evidenceId: id, effect: revisionEffect }).optional() }).parse(value);
+            contextEffects: z.record(id, revisionEffect).optional(), corrections: z.record(id, revisionEffect).optional(),
+            withdrawals: z.record(id, withdrawalEffect).optional(),
+            revision: z.strictObject({ evidenceId: id, effect: revisionEffect }).optional() }).parse(value);
           const decision = options.find(o => o.key === picked.decision);
           const reserved = objections.find(f => f.role === picked.critique);
           if (!decision || (picked.critique !== "none" && !reserved) || (picked.revision && !changed.includes(picked.revision.evidenceId))) {
@@ -877,7 +941,8 @@ function judgeRequest(findings: CouncilFinding[], rebuttal: CouncilRebuttal, evi
           const lead = readings.get(leadId)!.statement;
           const basis = readings.get(reasonId)!.statement;
           const rationale = `Selected lead: ${lead} ${leadId === reasonId ? "This reading" : `Cited basis: ${basis} This basis`} ${picked.basisUse} the inference.`;
-          return adjudicate({ role: "judge", leadId, reasonId, resolution, rationale, issuer: picked.issuer, contextEffects: picked.contextEffects,
+          return adjudicate({ role: "judge", leadId, reasonId, resolution, rationale, issuer: picked.issuer,
+            contextEffects: picked.contextEffects, corrections: picked.corrections, withdrawals: picked.withdrawals,
             dissent: origin ? `${origin.role}: ${readings.get(origin.interpretationId)!.statement}` : null,
             reservation: reserved ? { role: reserved.role, text: reserved.strongestObjection! } : null,
             revision: picked.revision && { evidenceId: picked.revision.evidenceId, assessment: assessEffect(picked.revision.evidenceId, picked.revision.effect) },
@@ -886,6 +951,10 @@ function judgeRequest(findings: CouncilFinding[], rebuttal: CouncilRebuttal, evi
     },
   };
   function adjudicate(verdict: VerdictSelection, selection?: CouncilVerdict["synthesisSelection"]): CouncilVerdict {
+      if (!!withdrawn.length !== !!verdict.withdrawals || Object.keys(verdict.withdrawals ?? {}).length !== withdrawn.length ||
+          withdrawn.some(id => !Object.hasOwn(verdict.withdrawals!, id))) throw new Error("Incomplete withdrawal review");
+      if (!!separateCorrections.length !== !!verdict.corrections || Object.keys(verdict.corrections ?? {}).length !== separateCorrections.length ||
+          separateCorrections.some(id => !Object.hasOwn(verdict.corrections!, id))) throw new Error("Incomplete correction review");
       if (!!issuerIds.length !== !!verdict.issuer || Object.keys(verdict.issuer ?? {}).length !== issuerIds.length) throw new Error("Incomplete issuer review");
       const issuerDispositions = issuerOptions.map(({ fact, key, options }) => {
         const code = verdict.issuer?.[key];
@@ -926,7 +995,7 @@ function judgeRequest(findings: CouncilFinding[], rebuttal: CouncilRebuttal, evi
           undefined, citedTrends(evidence, [...reserved.objectionFactIds, ...reserved.factIds])) } : null;
       const dissentOrigins = findings.filter(f => dissentIds.includes(f.thesisId))
         .map(f => ({ role: f.role, interpretationId: f.thesisId, factIds: f.factIds }));
-      if (dissentIds.includes(rebuttal.explanationId) && !dissentOrigins.some(o => o.role === rebuttal.analyst && o.interpretationId === rebuttal.explanationId)) {
+      if (rebuttal.relation === "challenges" && dissentIds.includes(rebuttal.explanationId) && !dissentOrigins.some(o => o.role === rebuttal.analyst && o.interpretationId === rebuttal.explanationId)) {
         dissentOrigins.push({ role: rebuttal.analyst, interpretationId: rebuttal.explanationId, factIds: readings.get(rebuttal.explanationId)!.factIds });
       }
       const basis = (ids: string[]) => [
@@ -939,8 +1008,12 @@ function judgeRequest(findings: CouncilFinding[], rebuttal: CouncilRebuttal, evi
         rationale: selection ? verdict.rationale : publicText(verdict.rationale, [...basis([...supportedIds, verdict.reasonId]), ...evidence.packet.evidence.filter(e => citedFacts.includes(e.id)).map(e => e.statement)],
           undefined, citedTrends(evidence, citedFacts)),
         dissent: verdict.dissent ? selection ? verdict.dissent : publicText(verdict.dissent, basis(dissentIds), undefined,
-          citedTrends(evidence, dissentIds.flatMap(id => readings.get(id)!.factIds))) : reservation?.text ?? null,
-        reservation, dissentOrigins, revision, issuerDispositions, ...(changedContext.length && { contextAssessments }),
+           citedTrends(evidence, dissentIds.flatMap(id => readings.get(id)!.factIds))) : null,
+         reservation, dissentOrigins, revision, issuerDispositions, ...(changedContext.length && { contextAssessments }),
+         ...(corrected.length && { correctedEvidenceIds: corrected, corrections: corrected.map(evidenceId => ({
+           evidenceId, assessment: verdict.corrections ? assessEffect(evidenceId, verdict.corrections[evidenceId]) : revision!.assessment,
+         })) }),
+         ...(withdrawn.length && { withdrawals: withdrawn.map(evidenceId => ({ evidenceId, assessment: withdrawalEffects[verdict.withdrawals![evidenceId]] })) }),
         ...(selection && { synthesisAttribution, synthesisSelection: selection }),
         leadId: verdict.leadId, supportedIds, dissentIds, reasonId: verdict.reasonId,
         factIds: citedFacts };
@@ -953,7 +1026,7 @@ function amendmentRequest(previous: CouncilResult, evidence: Evidence, next: Rev
   const prior = previous.verdict;
   const basis = previous.revisionBasis;
   const origin = previous.stageReceipts?.find(s => s.stage === "judge");
-  if (previous.status !== "complete" || previous.issue || !prior || !basis || !origin ||
+  if (previous.status !== "complete" || previous.issue || !prior || !basis || !origin || evidence.packet.withdrawnEvidenceIds?.length ||
       provider.kind !== "groq" || provider.models.judge !== large || previous.provider?.fingerprint !== provider.fingerprint ||
       origin.promptVersion !== promptVersion || origin.sourceAttempt.status !== "ok" || origin.sourceAttempt.model !== large ||
       origin.outputHash !== sha256(prior) || basis.currentEvidenceHash !== next.currentEvidenceHash ||
@@ -1021,7 +1094,10 @@ function amendmentRequest(previous: CouncilResult, evidence: Evidence, next: Rev
           ? "prior judgment and materialities retained by a fresh judge amendment" : "full reconsideration requested by the judge" };
         if (amend.decision === "reopen") return amend;
         const contextAssessments = assessments.map(({evidenceId, assessment}) => ({evidenceId, assessment}));
-        return { ...prior!, amendment: amend, revision: contextAssessments[0], contextAssessments,
+        const { withdrawals: _withdrawals, corrections: _assessments, correctedEvidenceIds: _corrected, ...retained } = prior!;
+        return { ...retained, amendment: amend, revision: contextAssessments[0], contextAssessments,
+          ...(evidence.packet.correctedEvidenceIds?.length && { correctedEvidenceIds: evidence.packet.correctedEvidenceIds,
+            corrections: contextAssessments.filter(row => evidence.packet.correctedEvidenceIds!.includes(row.evidenceId)) }),
           factIds: unique([...prior!.factIds, ...claimed]) };
       },
     };
@@ -1159,6 +1235,7 @@ function prepare<T>(provider: CouncilProvider, evidence: Evidence, request: Requ
   const atoms = packet.evidence.filter(e => facts.has(e.id));
   const conditionIds = new Set(selected.flatMap(r => r.conditionIds));
   const changed = request.stage === "rebuttal" ? [] : changedIds.filter(id => facts.has(id));
+  const corrected = packet.correctedEvidenceIds?.filter(id => changed.includes(id));
   const conditions = packet.conditions.filter(c => conditionIds.has(c.id));
   const issuerIds = request.stage === "judge" && !amendment ? (packet.reviewObservationIds ??
     atoms.filter(e => e.category === "filing" || e.category === "news").map(e => e.id)) : [];
@@ -1190,9 +1267,12 @@ function prepare<T>(provider: CouncilProvider, evidence: Evidence, request: Requ
     }) }),
     ...(!direct && independent && { conditions }),
     ...(changed.length && { changedEvidenceIds: changed }),
+    ...(corrected?.length && { correctedEvidenceIds: corrected }),
+    ...(request.stage === "judge" && packet.withdrawnEvidenceIds?.length && { withdrawnEvidenceIds: packet.withdrawnEvidenceIds }),
   };
   const issuerCount = issuerIds.length;
-  const input = { packet: amendment ? { company: packet.company, asOf: packet.asOf, changedEvidenceIds: changed } : scoped,
+  const input = { packet: amendment ? { company: packet.company, asOf: packet.asOf, changedEvidenceIds: changed,
+    ...(corrected?.length && { correctedEvidenceIds: corrected }) } : scoped,
     ...(request.context && { context: request.context }) };
   const fullInput = JSON.stringify(input);
   const repair = attempt === 2 && !!lastIssue && (!!paired || !!synthesis || lastIssue === "schema" || lastIssue.startsWith("public-"));
@@ -1332,7 +1412,7 @@ export type CouncilProgress = (stage: Stage, event: "started" | "validated" | "f
 /** `previous` must come from an authenticated report for this desk. Each fresh
  * stage has its own context. At most one repair per stage and three across the run. */
 export async function runCouncil(packet: ResearchPacket, previous?: CouncilResult, onProgress?: CouncilProgress, permit?: CouncilPermit,
-  beforeFreshStage?: (stage: Stage, info: CouncilStageInfo) => Promise<void>): Promise<CouncilResult> {
+  beforeFreshStage?: (stage: Stage, info: CouncilStageInfo) => Promise<void>, expectedFingerprint?: string | null): Promise<CouncilResult> {
   const start = performance.now();
   const result: CouncilResult = {
     status: "unavailable", issue: null, provider: null, startedAt: new Date().toISOString(), elapsedMs: 0, attempts: [],
@@ -1366,8 +1446,15 @@ export async function runCouncil(packet: ResearchPacket, previous?: CouncilResul
   if (!provider) return finish("unavailable", "not-configured");
   const configured = provider;
   const providerPlan = result.provider = plan(provider);
+  if (expectedFingerprint !== undefined && expectedFingerprint !== providerPlan.fingerprint) return finish("unavailable", "invalid-config");
 
   let retriesLeft = 3;
+  const fitsBudget = (stage: Stage, bytes: number) => {
+    if (stage !== "judge" || !evidence.packet.judgeRequestByteLimit || bytes <= evidence.packet.judgeRequestByteLimit) return true;
+    result.inputLimit = { stage, requestBytes: bytes, maxBytes: evidence.packet.judgeRequestByteLimit };
+    onProgress?.(stage, "failed");
+    return false;
+  };
   async function call<T>(request: Request<T>, prior?: T | null): Promise<T | null> {
     let prepared = prepare(providerPlan, evidence, request);
     const inputHash = prepared.hash;
@@ -1377,6 +1464,7 @@ export async function runCouncil(packet: ResearchPacket, previous?: CouncilResul
       onProgress?.(request.stage, "reused");
       return reused.value;
     }
+    if (!fitsBudget(request.stage, prepared.requestBytes)) return null;
     const kind = request.kind ?? "full";
     if (beforeFreshStage) await beforeFreshStage(request.stage, { requestBytes: prepared.requestBytes, kind });
     onProgress?.(request.stage, "started");
@@ -1392,6 +1480,7 @@ export async function runCouncil(packet: ResearchPacket, previous?: CouncilResul
       onProgress?.(request.stage, "retry");
       repairIssue = response.receipt.outputIssue;
       const repair = prepare(providerPlan, evidence, request, 2, repairIssue, inputHash);
+      if (!fitsBudget(request.stage, repair.requestBytes)) return null;
       if (configured.kind === "groq" && response.receipt.status === "invalid-output") {
         // A schema-valid HTTP response rejected by our evidence validator
         // already consumed TPM. Before its one repair, use the actual reported

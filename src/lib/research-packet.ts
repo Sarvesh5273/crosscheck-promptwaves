@@ -3,7 +3,7 @@ import type { ResearchPacket } from "./council.ts";
 import { researchView } from "./research.ts";
 import { reported } from "./evidence.ts";
 import type { SensitivityReport } from "./sensitivity.ts";
-import { earningsBridge, financialObservations } from "./financials.ts";
+import { financialPacketObservations } from "./financials.ts";
 
 export type ApprovedObservation = ResearchPacket["evidence"][number] & {
   sources: { label: string; url: string; locator: string }[];
@@ -45,32 +45,7 @@ export function buildPacket(desk: Desk, captureDate: string, live: ApprovedObser
     });
   }
   if (desk.financials) {
-    const { quarter } = desk.financials.metrics;
-    for (const fact of financialObservations(desk.reviewDate, desk.financials)) {
-      if (fact.id === "profit_growth" && quarter.profitGrowth.value !== null && quarter.revenueGrowth.value !== null) {
-        fact.trends = [{ metric: "profit", direction: direction(quarter.profitGrowth.value) },
-          { metric: "revenue", direction: direction(quarter.revenueGrowth.value) }];
-        const difference = quarter.profitGrowth.value - quarter.revenueGrowth.value;
-        fact.growthComparison = { left: "profit", right: "revenue", relation: difference === 0 ? "equal" : difference > 0 ? "higher" : "lower" };
-      } else if (fact.id === "profit_margin" && quarter.netMargin.change.value !== null) {
-        fact.trends = [{ metric: "margin", direction: direction(quarter.netMargin.change.value) }];
-      } else if (fact.id === "expense_growth" && quarter.expenseGrowth.value !== null) {
-        fact.trends = [{ metric: "expenses", direction: direction(quarter.expenseGrowth.value) }];
-      }
-      references.push(fact);
-    }
-    const bridge = earningsBridge(desk.financials);
-    const { receipt } = desk.financials;
-    references.push({
-      id: "profit_bridge", category: "filing", sourceDigest: receipt.source.sha256,
-      statement: `September-quarter year-over-year group profit change, INR crore: change in revenue + other income change − expense change − net tax change: ${bridge.formula}.`,
-      reading: "Other income and tax also enter after-tax profit. Net margin does not isolate operating efficiency.",
-      limitation: "This is an accounting reconciliation, not evidence of why customers, employees or tax authorities acted.",
-      invalidatedBy: "A correction to a comparable income, expense or signed tax cell changes the reconciled profit difference.",
-      sources: [{ label: "Infosys consolidated Ind AS · profit change reconciliation", url: receipt.url,
-        locator: `Three months ended ${receipt.columns.quarter.end} / ${receipt.columns.priorQuarter.end} (₹ crore): ${bridge.terms.map(t =>
-          `${t.label}: ${t.current.printed} / ${t.prior.printed}`).join("; ")}. Signed current + deferred tax. ${bridge.formula}.` }],
-    });
+    references.push(...financialPacketObservations(desk.reviewDate, desk.financials));
   }
   const policy = current.policyContext;
   const policyDocs = accepted.filter(d => d.eventId.startsWith("rbi-repo-"));

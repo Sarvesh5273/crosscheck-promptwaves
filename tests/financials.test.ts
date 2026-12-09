@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { extractFinancialRows, financialObservations, infosysFinancials, parseCrore, ratioPercent, yearOverYearGrowth, type FinancialCapture, type FinancialCell } from "../src/lib/financials.ts";
+import { extractFinancialRows, financialObservations, financialPacketObservations, infosysFinancials, parseCrore, ratioPercent, yearOverYearGrowth, type FinancialCapture, type FinancialCell } from "../src/lib/financials.ts";
 import { capture, cols } from "./fixtures/financials.ts";
+import { reconcileProfitChange } from "../src/lib/profit-bridge.ts";
+
+test("the browser and filing bridge share signed net-tax reconciliation", () => {
+  assert.equal(reconcileProfitChange(12, -3, 4, -2, 7), 7);
+  assert.throws(() => reconcileProfitChange(12, -3, 4, 2, 7), /does not reconcile/);
+  assert.throws(() => reconcileProfitChange(Infinity, 0, 0, 0, Infinity), /does not reconcile/);
+});
 
 test("quarter, half-year, signed tax and profit attribution reconcile from the printed cells", () => {
   const { rows, metrics } = infosysFinancials(capture());
@@ -83,7 +90,14 @@ test("published observations use pinned operands, citation and cutoff even after
   const pinned = infosysFinancials(capture(r => {
     for (const { cells } of r.rows) [cells.quarter.printed, cells.priorQuarter.printed] = [cells.priorQuarter.printed, cells.quarter.printed];
   }));
+  const verified = financialPacketObservations("2030-01-01", pinned);
+  assert.match(verified[0].statement, /profit fell.*revenue from operations fell/i);
+  assert.deepEqual(verified[0].trends, [{ metric: "profit", direction: "down" }, { metric: "revenue", direction: "down" }]);
+  assert.equal(verified[0].growthComparison?.relation, "higher");
+  assert.deepEqual(verified[1].trends, [{ metric: "margin", direction: "up" }]);
+  assert.match(verified[1].statement, /change of [0-9.]+ pp/);
   pinned.metrics.quarter = infosysFinancials(capture()).metrics.quarter;
+  assert.throws(() => financialPacketObservations("2030-01-01", pinned), /do not match the printed cells/);
   assert.deepEqual(financialObservations("2029-12-31", pinned), []);
   const observations = financialObservations("2030-01-01", pinned);
   assert.deepEqual(observations.map(o => o.id), ["profit_growth", "profit_margin", "expense_growth", "expense_mix"]);

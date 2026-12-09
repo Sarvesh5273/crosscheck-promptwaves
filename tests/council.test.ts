@@ -3,7 +3,7 @@ import test, { type TestContext } from "node:test";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { councilProviderPlan, runCouncil, type ResearchPacket } from "../src/lib/council.ts";
+import { councilProviderPlan, councilWorkKey, runCouncil, type ResearchPacket } from "../src/lib/council.ts";
 
 // Isolated protocol fixtures, never registered in the runtime provider selection path.
 const packet: ResearchPacket = {
@@ -153,6 +153,20 @@ test("rebuttal can actually challenge another thesis absent any configured confl
   assert.deepEqual(r.verdict?.dissentOrigins, [{ role: "market", interpretationId: "history", factIds: ["windows"] }]);
 });
 
+test("in-flight identity binds session, parent, provider, model and effective revision; a stale provider plan cannot dispatch", async t => {
+  isolatedEnv(t, { GROQ_API_KEY: fakeKey });
+  const plan = (await councilProviderPlan())!;
+  const key = councilWorkKey("desk-a", "report-a", plan, packet);
+  assert.notEqual(key, councilWorkKey("desk-b", "report-a", plan, packet));
+  assert.notEqual(key, councilWorkKey("desk-a", "report-b", plan, packet));
+  assert.notEqual(key, councilWorkKey("desk-a", "report-a", { ...plan, fingerprint: "different" }, packet));
+  assert.notEqual(key, councilWorkKey("desk-a", "report-a", { ...plan, models: { ...plan.models, market: "different" } }, packet));
+  assert.notEqual(key, councilWorkKey("desk-a", "report-a", plan, { ...packet, withdrawnEvidenceIds: ["retired"] }));
+  const calls = fixture(t, () => { throw new Error("Stale plan reached HTTP dispatch"); });
+  assert.equal((await runCouncil(packet, undefined, undefined, undefined, undefined, "stale")).issue, "invalid-config");
+  assert.equal(calls.length, 0);
+});
+
 test("consensus can retain an actual cited reservation without turning it into an opposing vote", async t => {
   isolatedEnv(t, { GROQ_API_KEY: fakeKey });
   fixture(t, w => {
@@ -164,6 +178,7 @@ test("consensus can retain an actual cited reservation without turning it into a
   const r = await runCouncil(packet);
   assert.equal(r.verdict?.relation, "agreement");
   assert.deepEqual(r.verdict?.dissentIds, []);
+  assert.equal(r.verdict?.dissent, null);
   assert.deepEqual(r.verdict?.reservation, { role: "sceptic", objectionId: "history", factIds: ["windows"], text: "The sample limits the estimate." });
 });
 
