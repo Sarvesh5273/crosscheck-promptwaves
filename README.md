@@ -2,7 +2,7 @@
 
 **PromptWaves · Signal in the noise.** Crosscheck is a financial research desk for first-time Indian investors. The current desk covers Infosys. Give it a claim, inspect the exact passage or filing cells it checked, and see whether the evidence changed the business outlook, forecast or risk assessment.
 
-**Release status:** Working local application; no hosted demo has been verified. The [submitted Round 1 checkpoint](https://github.com/Sarvesh5273/crosscheck-promptwaves/tree/dddd3ea) remains in this repository’s history. Market Shock works without an AI key. The analyst council runs only when its provider is configured and authorized; it never substitutes a recorded debate.
+**[Open the hosted Research Desk](https://crosscheck-promptwaves.vercel.app/)** or use the [standalone filing reader](https://crosscheck-promptwaves.vercel.app/filings). Anonymous production checks covered July-to-October replay, mixed-claim verification and receipt restoration on managed Redis. Market Shock works without an AI key. The analyst council requires separate provider and spending authorization; the hosted checks did not run inference. The [submitted Round 1 checkpoint](https://github.com/Sarvesh5273/crosscheck-promptwaves/tree/dddd3ea) remains in this repository’s history.
 
 **Run the public research desk locally without an account, API key, or exchange-data download:**
 
@@ -15,6 +15,8 @@ npm run dev
 Open **http://127.0.0.1:3000** and choose **Market Shock**. Try changing the period, unit or basis of a claim; the result shows each determination and its sources. **July replay** uses only evidence released by that cutoff; advancing it to October is a historical comparison, not breaking news. `/filings` remains the independent, no-key filing reader.
 
 Requires **Node.js 22.18+** and npm. Reviewed source snapshots, claim checking and the fictional Risk Lab work without an inference provider. Newly acquired official documents need source connectivity. The public council requires operator opt-in and shared spending authorization; judges never enter provider credentials. See [production setup, caps, recovery and receipt storage](docs/public-runtime.md). `npm run export:public` produces only the standalone filing reader as HTML and CSS.
+
+**If the live council is rate-limited:** keep the same desk open. Validated findings remain visible; an incomplete hearing has no final verdict. Use **Market Shock** or the **Evidence Library** while Groq capacity recovers, then retry the council in the same session so eligible stages can be reused. If the app instead limits **opening a new session**, use the [standalone filing reader](https://crosscheck-promptwaves.vercel.app/filings) or return to an already-open desk. A session limit is separate from a model quota.
 
 ### Try one mixed claim
 

@@ -182,7 +182,12 @@ export default function ResearchWorkspace({ initialMode }: { initialMode: Mode }
       }
     }
     openDesk()
-      .catch(e => { if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "Could not open the research desk."); })
+      .catch(e => {
+        if (controller.signal.aborted) return;
+        if (e instanceof DeskRequestError && e.status === 429) {
+          setError("New desk sessions are temporarily limited. Return to an already-open desk, or read the filing below and try again later.");
+        } else setError(e instanceof Error ? e.message : "Could not open the research desk.");
+      })
       .finally(() => { if (!controller.signal.aborted) setBusy(null); });
     return () => controller.abort();
   }, [initialMode, attempt]);
@@ -237,7 +242,7 @@ export default function ResearchWorkspace({ initialMode }: { initialMode: Mode }
       <noscript><p className="pw-empty">JavaScript is required for the interactive desk. <a href="/filings">Read the independent filing review.</a></p></noscript>
       {error && <div className="pw-alert"><p role="alert">{error}</p>
         {!desk && <button className="pw-soft" type="button" onClick={() => reload(n => n + 1)}>Retry loading</button>}
-        <a href={`/?mode=${edition}`} onClick={() => saveToken(edition)}>Open a fresh session</a>
+        {desk && <a href={`/?mode=${edition}`} onClick={() => saveToken(edition)}>Open a fresh session</a>}
         <a href="/filings">Read the filing independently →</a></div>}
       {notice && <p className="pw-replay-note" role="status">{notice} {desk && desk.history.length > 0 && <a href="#shock-results">Inspect before and after ↓</a>}</p>}
       <div className="pw-live" role="status" aria-live="polite">{busy === "load" ? "Opening the evidence for this edition…" :
