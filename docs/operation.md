@@ -2,7 +2,7 @@
 
 ## Public path
 
-Use Node **22.18+** and npm. `npm ci` installs the lockfile. `npm run dev` starts the public filing view on loopback, port 3000; `npm run build && npm start` serves its production build. There is no setup, browser login, remote font, Redis database or inference key for this path. `npm run check:evidence` runs the filing-period verification proof, and `npm test` runs the included tests.
+Use Node **22.18+** and npm. `npm ci` installs the lockfile. `npm run dev` starts the public research workspace on loopback, port 3000. The standalone filing reader lives at `/filings`. Neither local workflow requires a browser login or an inference key. `npm run check:evidence` exercises the public verifier and `npm test` runs the included tests. Production sessions, optional inference and the one-time ledger initialization have separate requirements in [public runtime](public-runtime.md).
 
 The package is marked `"private": true` to prevent accidental **npm** publication. It does not restrict reading the GitHub repository.
 
@@ -26,6 +26,6 @@ Core data dependencies are explicit:
 
 The private research modules also include dated issuer-source extraction. Extracting PDF text where available can use **Python 3 plus `pypdf`**; the reader distinguishes an issuer-index description from a verified PDF page. The optional Redis integration test requires `redis-server` and `redis-cli`; without them the test is explicitly skipped. None of Python, Redis, account credentials or market history is required for the public UI, filing proof, or an ordinary Next build.
 
-The preserved private orchestrator is not a public HTTP service in this branch. Its input contracts also require the approved policy and financial-statement receipts and the dated pointer/book described in `src/lib/research.ts`; a signing key does not supply those inputs. `/api/desk` and `/api/analysis` return `403`, including for caller-supplied signed receipts. To evaluate the agent implementation **without** those private inputs, use the SEC-only `check:council` CLI.
+The preserved private orchestrator is not a public HTTP service. Its input contracts require the approved policy and financial-statement receipts and the dated pointer/book described in `src/lib/research.ts`; a signing key does not supply those inputs. `/api/desk` and `/api/analysis` return `403`, including for caller-supplied signed receipts. The interactive desk uses `/api/public/research` and a different signing key and domain.
 
-`data/`, `.local/` and credential files are ignored. A source digest validates bytes, not their licence, public availability or correctness. Do not commit market inputs, calculated trading records, quotes, model transcripts, account data or private signing material. Public output is limited to the cited SEC filing and our own calculations. Live data display, redistribution of derived results, storage and third-party processing require separate rights.
+`data/`, `.local/` and credential files are ignored. A source digest validates bytes, not their licence or correctness. Do not commit restricted market inputs or derived records, private transcripts, account data or signing material. Eligibility for public display, storage, secondary calculation, model processing and serialization is checked separately from the truth of a claim.
