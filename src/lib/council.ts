@@ -1508,6 +1508,35 @@ export async function runCouncil(packet: ResearchPacket, previous?: CouncilResul
   if (expectedFingerprint !== undefined && expectedFingerprint !== providerPlan.fingerprint) return finish("unavailable", "invalid-config");
 
   let retriesLeft = 3;
+  // The free plan meters TPM per model, not per role. Serialize dispatches
+  // sharing a model (the roles still see independent contexts), including
+  // repairs, and use the preceding response's observed remaining capacity.
+  const lanes = new Map<string, Promise<unknown>>();
+  const quotas = new Map<string, { limit: number; left: number; at: number }>();
+  function dispatch<T>(request: Request<T>, prepared: ReturnType<typeof prepare<T>>, attempt: 1 | 2) {
+    if (!evidence.packet.compactWire || configured.kind !== "groq") return invoke(configured, request, prepared, attempt, permit);
+    const model = configured.models[request.stage];
+    const next = (lanes.get(model) ?? Promise.resolve()).then(async () => {
+      const quota = quotas.get(model);
+      if (quota) {
+        const available = quota.left + (performance.now() - quota.at) * quota.limit / 60_000;
+        // Scheduling estimate only. The Redis permit continues to reserve
+        // against the full context at every dispatch, not this estimate.
+        const desired = Math.min(quota.limit, Math.ceil(prepared.requestBytes / 2.5) + 900);
+        const wait = Math.ceil((desired - available) * 60_000 / quota.limit);
+        if (wait > 0) await new Promise(resolve => setTimeout(resolve, Math.min(wait + 200, 60_200)));
+      }
+      const response = await invoke(configured, request, prepared, attempt, permit);
+      const h = response.receipt.rateLimits;
+      const limit = Number(h["x-ratelimit-limit-tokens"]), left = Number(h["x-ratelimit-remaining-tokens"]);
+      if (Number.isSafeInteger(limit) && limit > 0 && Number.isSafeInteger(left) && left >= 0 && left <= limit) {
+        quotas.set(model, { limit, left, at: performance.now() });
+      }
+      return response;
+    });
+    lanes.set(model, next);
+    return next;
+  }
   const fitsBudget = (stage: Stage, bytes: number) => {
     if (stage !== "judge" || !evidence.packet.judgeRequestByteLimit || bytes <= evidence.packet.judgeRequestByteLimit) return true;
     result.inputLimit = { stage, requestBytes: bytes, maxBytes: evidence.packet.judgeRequestByteLimit };
@@ -1527,7 +1556,7 @@ export async function runCouncil(packet: ResearchPacket, previous?: CouncilResul
     const kind = request.kind ?? "full";
     if (beforeFreshStage) await beforeFreshStage(request.stage, { requestBytes: prepared.requestBytes, kind });
     onProgress?.(request.stage, "started");
-    let response = await invoke(configured, request, prepared, 1, permit);
+    let response = await dispatch(request, prepared, 1);
     result.attempts.push(response.receipt);
     const status = response.receipt.httpStatus;
     const transient = status === null || status === 408 || status === 429 || status >= 500;
@@ -1554,7 +1583,7 @@ export async function runCouncil(packet: ResearchPacket, previous?: CouncilResul
       }
       if (delay) await new Promise(resolve => setTimeout(resolve, delay));
       prepared = repair;
-      response = await invoke(configured, request, prepared, 2, permit);
+      response = await dispatch(request, prepared, 2);
       result.attempts.push(response.receipt);
     }
     if (response.value) result.stageReceipts!.push({ stage: request.stage, mode: "inferred", promptVersion, inputHash,
