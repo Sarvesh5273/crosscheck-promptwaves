@@ -1,6 +1,7 @@
 import { publicFiling, publicFilingComparison } from "./public-filings.ts";
-import type { TrustedRelease } from "./ingestion.ts";
+import { filingObservations, publicFacts } from "./public-registry.ts";
 import type { PolicyDocument } from "./policy-sources.ts";
+export { filingObservations };
 
 type FilingRow = {
   heading: string; label: string; noteHeader: string; note: string;
@@ -21,25 +22,14 @@ export const reported = {
   quarter: quarter.current.revenue, priorQuarter: quarter.prior.revenue,
   halfYear: halfYear.current.revenue,
 };
-export const revenueEvent = "infy-revenue-2026q2";
-
-const rows = [
-  { key: "revenue", metric: "operating-revenue", label: "Revenue from operations", id: "infy-q2", eventId: revenueEvent },
-  { key: "profit", metric: "net-profit", label: "Profit for the period", id: "infy-sec-profit", eventId: "infy-profit-2026-09-30" },
-  { key: "expenses", metric: "total-expenses", label: "Total expenses", id: "infy-sec-expenses", eventId: "infy-expenses-2026-09-30" },
-] as const;
-
-export const filingObservations: TrustedRelease[] = rows.map(({ key, metric, label, id, eventId }) => ({
-  id, eventId, url: publicFiling.exhibit, published: publicFiling.filed,
-  fact: { kind: "filing", entity: "infosys", metric, scope: "consolidated",
-    periodEnd: "2026-09-30", months: 3, amountCrore: quarter.current[key] },
-  relatedCells: [
-    { amountCrore: halfYear.current[key], label: `the six-month column for ${label.toLowerCase()}` },
-    ...(key === "profit" ? [{ amountCrore: quarter.current.owners, label: "profit attributable to owners rather than total group profit" }] : []),
-  ],
-}));
-
-export const evidence: Evidence[] = rows.map(({ key, label, id, eventId }) => {
+export const revenueEvent = filingObservations[0].eventId;
+const metricKeys = { "operating-revenue": "revenue", "net-profit": "profit", "total-expenses": "expenses" } as const;
+export const evidence: Evidence[] = filingObservations.map(release => {
+  if (release.fact.kind !== "filing") throw new Error("Expected a registered filing row");
+  const { id, eventId } = release, key = metricKeys[release.fact.metric];
+  const source = publicFacts.find(f => f.id === id)!;
+  const { label } = source;
+  const comparison = release.fact.months === 6 ? halfYear : quarter;
   const table: FilingRow = {
     heading: "Consolidated audited results · September comparisons", label, noteHeader: "Unit", note: "INR crore",
     years: ["2026", "2025"], columns: [quarter, halfYear].map(period => ({
@@ -50,10 +40,9 @@ export const evidence: Evidence[] = rows.map(({ key, label, id, eventId }) => {
   return {
     id, eventId, issuer: publicFiling.issuer, title: `Form 6-K, Exhibit 99.3 · ${label}`,
     url: publicFiling.exhibit, published: publicFiling.filed, retrieved: null,
-    locator: `First consolidated audited results table, row “${label}”; numeric columns 1 and 3 (quarter), 4 and 5 (half-year).`,
-    passage: table.columns.map(c => `${label}, ${c.header}: 2026: ${c.cells["2026"]}; 2025: ${c.cells["2025"]}`).join("\n"),
+    locator: source.locator, passage: source.passage, sourceSha256: source.digest,
     period: "Quarter and half-year ended September 30, 2026 and 2025.", unit: "INR crore",
-    calculation: `Quarterly year-over-year change: (${quarter.current[key]} − ${quarter.prior[key]}) / ${quarter.prior[key]} × 100 = ${quarter.growth[key].toFixed(2)}% (rounded).`,
+    calculation: `${comparison.label} year-over-year change: (${comparison.current[key]} − ${comparison.prior[key]}) / ${comparison.prior[key]} × 100 = ${comparison.growth[key].toFixed(2)}% (rounded).`,
     sourceNote: `Selected cells from the SEC-hosted exhibit, reviewed ${publicFiling.verified}. The intervening June quarter is excluded.`, table,
   };
 });

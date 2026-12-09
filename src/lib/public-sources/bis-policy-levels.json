@@ -1,0 +1,27 @@
+{
+  "publisher": "Bank for International Settlements",
+  "nationalSource": "Reserve Bank of India",
+  "dataset": "BIS:WS_CBPOL(1.0)",
+  "series": "D.IN",
+  "terms": "https://data.bis.org/help/legal",
+  "methodology": "https://bis.org/pages/statistics/cbpol-doc.pdf",
+  "header": "FREQ,REF_AREA,UNIT_MEASURE,UNIT_MULT,TIME_FORMAT,COMPILATION,DECIMALS,SOURCE_REF,SUPP_INFO_BREAKS,TITLE,TIME_PERIOD,OBS_VALUE,OBS_STATUS,OBS_CONF,OBS_PRE_BREAK",
+  "captures": [
+    {
+      "day": "2025-04-09",
+      "retrievedAt": "2026-12-09T19:13:35.081Z",
+      "bytes": 519,
+      "sha256": "3386943f96a8f5a40788683bf564c11b65034eec3708bdecf74122504edc9f50",
+      "url": "https://stats.bis.org/api/v2/data/dataflow/BIS/WS_CBPOL/1.0/D.IN?startPeriod=2025-04-09&endPeriod=2025-04-09&lastNObservations=1&format=csv",
+      "row": "D,IN,368,0,,From 3 Apr 2001 onwards: official repo overnight rate; from 1 Jan 1946 to 2 Apr 2001: oank rate.,4,Reserve Bank of India,This rate can be considered the official policy rate as from 2001. The Reserve Bank of India (RBI) did not have a single policy rate prior to 2001. , Central bank policy rates - India - Daily - End of period,2025-04-09,6,A,F,"
+    },
+    {
+      "day": "2026-10-19",
+      "retrievedAt": "2026-12-09T19:13:35.589Z",
+      "bytes": 521,
+      "sha256": "c468e8acddd52317dcf89da0c03db55eb7d0305f73b124c527848129bffbdf2b",
+      "url": "https://stats.bis.org/api/v2/data/dataflow/BIS/WS_CBPOL/1.0/D.IN?startPeriod=2026-10-19&endPeriod=2026-10-19&lastNObservations=1&format=csv",
+      "row": "D,IN,368,0,,From 3 Apr 2001 onwards: official repo overnight rate; from 1 Jan 1946 to 2 Apr 2001: oank rate.,4,Reserve Bank of India,This rate can be considered the official policy rate as from 2001. The Reserve Bank of India (RBI) did not have a single policy rate prior to 2001. , Central bank policy rates - India - Daily - End of period,2026-10-19,5.5,A,F,"
+    }
+  ]
+}
