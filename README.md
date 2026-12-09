@@ -1,6 +1,8 @@
 # Crosscheck — an evidence-first AI research desk
 
-**PromptWaves · Hack2Skill checkpoint.** An investor should be able to ask *which period, which source, and what would change this conclusion?* Crosscheck checks claims against specific filing cells, gives independent analysts the approved evidence, and keeps probability estimates and paper-account arithmetic outside the language models.
+**Hack2Skill challenge: Signal in the noise.** Crosscheck is a financial research assistant for an investor reviewing Indian companies. When two reports cite the same filing but tell different stories, the investor needs to know which claim the filing supports and whether it changes the research decision.
+
+**Approach and assumptions.** The desk checks the issuer, reporting period, units and evidence available as of the review date. A verified new fact can trigger reconsideration; a duplicate is recorded without giving it a second vote. A claim with the wrong period is contradicted, and one without sufficient evidence stays unverified. Independent analysts interpret accepted evidence; code calculates probabilities and paper exposure. The account is hypothetical, and the assistant abstains from forecasting without authorized price history.
 
 **Try the checkpoint without an account, API key, or market-data download:**
 
