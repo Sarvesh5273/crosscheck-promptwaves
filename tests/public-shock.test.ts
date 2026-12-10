@@ -2,6 +2,19 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { PublicFact } from '../src/lib/public-registry.ts';
 import { factsAt } from '../src/lib/public-registry.ts';
+
+test('additive wording preserves a guidance assertion without converting a modal or negation to fact', () => {
+  const cutoff = '2026-10-31', facts = factsAt(cutoff);
+  const check = (verb: string) => verifyPublicSubmission({
+    text: `Infosys ${verb} its FY27 operating margin guidance to 18–19%.`, cutoff, acceptedIds: [],
+  }, facts)[0];
+  assert.equal(check('cut').status, 'contradicted');
+  assert.deepEqual(check('also cut').factIds, check('cut').factIds);
+  assert.equal(check('also cut').status, 'contradicted');
+  for (const verb of ['might cut', 'might also cut', 'did not cut', 'also did not cut']) {
+    assert.equal(check(verb).status, 'unverified', verb);
+  }
+});
 import { reviewOfficialDocument, verifyPublicSubmission } from '../src/lib/public-shock.ts';
 
 // Artificial public-register rows. Subject, release, fiscal year, periods and

@@ -140,7 +140,7 @@ const movements: [Move, string][] = [
 const adjunctAfterMove = new RegExp(`\\b(${movements.map(([, verbs]) => verbs).join('|')}) @(?:period|release)[:,]? `, 'g');
 function movement(text: string) {
   for (const [move, pattern] of movements) {
-    const m = new RegExp(`^(?:has |had )?(${pattern})\\b\\s*`).exec(text);
+    const m = new RegExp(`^(?:has |had )?(?:also )?(${pattern})\\b\\s*`).exec(text);
     if (m) return { move, rest: text.slice(m[0].length) };
   }
 }

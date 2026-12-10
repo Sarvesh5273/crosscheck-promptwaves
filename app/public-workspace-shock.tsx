@@ -20,6 +20,11 @@ export function ShockForm({ desk, busy, submit }: {
   const [text, setText] = useState("");
   const [format, setFormat] = useState<"text" | "html">("text");
   const [url, setUrl] = useState("");
+  const exampleSource = useRef(false);
+  function clearExampleSource() {
+    if (exampleSource.current) setUrl("");
+    exampleSource.current = false;
+  }
   const [scenario, setScenario] = useState(false);
   const [fileName, setFileName] = useState("");
   const [reading, setReading] = useState(false);
@@ -37,6 +42,7 @@ export function ShockForm({ desk, busy, submit }: {
 
   async function readFile(file?: File) {
     if (!file) return;
+    clearExampleSource();
     setError(""); setSubmitted(false); setReading(true); setFileName(""); setText("");
     try {
       if (file.size > byteLimit) throw Error(`The selected file is over ${inputLimit}. Choose a smaller document.`);
@@ -76,11 +82,13 @@ export function ShockForm({ desk, busy, submit }: {
     <p className="pw-kicker">Market Shock / Intake</p><h2 id="pw-shock-form-title">Submit a claim</h2>
     <p className="pw-muted">Submit public material only: paste a claim, upload a document, or give the desk a full HTTPS URL to an official publication. A URL alone requests a source review.</p>
     <form className="pw-form" onSubmit={onSubmit}><fieldset disabled={busy || reading}>
-      {example && exampleText && <button className="pw-inline" type="button" onClick={() => {
+       {example && exampleText && <button className="pw-inline" type="button" onClick={() => {
+         exampleSource.current = true;
         setText(exampleText); setUrl(sourceLink(example.url) ?? ""); setFormat("text"); setScenario(false);
         setFileName(""); setSubmitted(false); setError(""); if (fileInput.current) fileInput.current.value = "";
       }}>Use a claim from this edition <span aria-hidden="true">↙</span></button>}
       <label>Claim or document text<textarea rows={6} value={text} onChange={e => {
+        clearExampleSource();
         setText(e.target.value); setError(""); setSubmitted(false); setFileName(""); if (fileInput.current) fileInput.current.value = "";
       }} placeholder="Paste a claim or an official document URL…" /></label>
       <div className="pw-form-row"><label>Load a UTF-8 file<input type="file" ref={fileInput}
@@ -90,7 +98,7 @@ export function ShockForm({ desk, busy, submit }: {
         </select></label></div>
       <p className="pw-footnote">{reading ? "Reading file… " : fileName ? `Loaded ${fileName}. ` : ""}Maximum {inputLimit}. HTML is handled as untrusted text.
         {" "}Bounded claim excerpts remain in the signed session. The council receives eligible source facts only; pasted and uploaded documents are never sent to it.</p>
-      <label>Source URL <span className="pw-optional">optional</span><input type="url" maxLength={640} value={url} onChange={e => setUrl(e.target.value)}
+      <label>Source URL <span className="pw-optional">optional</span><input type="url" maxLength={640} value={url} onChange={e => { exampleSource.current = false; setUrl(e.target.value); }}
         placeholder="https://…" /></label>
       <label className="pw-check"><input type="checkbox" checked={scenario} onChange={e => setScenario(e.target.checked)} />
         <span><strong>Hypothetical scenario</strong><small>Test an assumption separately from reported facts.</small></span></label>
