@@ -223,7 +223,10 @@ export default function ResearchWorkspace({ initialMode }: { initialMode: Mode }
     <main id="pw-main" tabIndex={-1} className="pw-wrap">
       <div className="pw-title-row"><div><p className="pw-kicker"><span className="pw-rule" aria-hidden="true" />{page.section} / Public edition</p>
         <h1 ref={heading} tabIndex={-1}>{page.title}</h1><p className="pw-deck">{page.intro}</p></div>
-        <a className="pw-action" href="/check"><Glyph name="market-shock" />Check a claim <span aria-hidden="true">→</span></a>
+        <div className="pw-title-actions">
+          <a className="pw-soft" href="/demo">Watch demo</a>
+          <a className="pw-action" href="/check"><Glyph name="market-shock" />Check a claim <span aria-hidden="true">→</span></a>
+        </div>
       </div>
       <div className={`pw-edition ${edition === "current" ? "" : "is-replay"}`}>
         <div><span className="pw-edition-name">{modeLabel[edition]}</span>

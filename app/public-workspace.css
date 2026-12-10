@@ -37,6 +37,8 @@
 .pw-nav a[aria-current]::after { content: ""; position: absolute; bottom: -1px; right: 0; left: 0; height: 3px; background: var(--pw-green); }
 .pw-nav a:hover, .pw-footer a:hover, .pw-reader-link:hover { text-decoration: underline; text-underline-offset: 4px; }
 .pw-title-row { display: flex; gap: 22px; align-items: center; justify-content: space-between; padding: clamp(26px, 3.3vw, 50px) 0 23px; }
+.pw-title-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; flex-shrink: 0; }
+.pw-demo-player { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; background: #142d25; border-radius: 6px; }
 .pw-kicker { color: var(--pw-muted); font: 650 10px/1.5 var(--mono); text-transform: uppercase; letter-spacing: .125em; }
 .pw-rule { display: inline-block; height: 2px; width: 23px; margin-right: 9px; vertical-align: middle; background: #98702b; }
 .pw-title-row h1 { margin: 6px 0; color: var(--pw-ink); font: 500 clamp(43px, 4.6vw, 74px)/1.04 var(--serif); letter-spacing: -.065em; }
