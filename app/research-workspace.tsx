@@ -212,14 +212,20 @@ export default function ResearchWorkspace({ initialMode }: { initialMode: Mode }
     finally { pending.current = false; setBusy(null); }
   }
 
-  return <div className="pw">
+  return <div className="pw pw-workspace">
     <a className="pw-skip" href="#pw-main" onClick={e => { e.preventDefault(); document.getElementById("pw-main")?.focus(); }}>Skip to workspace</a>
-    <header className="pw-mast"><div className="pw-wrap pw-mast-inner"><a className="pw-brand" href="#desk"><Glyph name="brand" />Crosscheck</a>
-      <span className="pw-mast-label">Public research workspace</span>
-      <a href="/filings" className="pw-reader-link">Filing reader{edition !== "current" && " (outside replay)"} <span aria-hidden="true">↗</span></a></div></header>
-    <nav className="pw-nav" aria-label="Research workspace"><div className="pw-wrap">
-      {sections.map(s => <a href={`#${s}`} key={s} aria-current={section === s ? "page" : undefined}><Glyph name={s} />{desks[s].title}</a>)}
-    </div></nav>
+    <aside className="pw-sidebar">
+      <header className="pw-sidebar-header">
+        <a className="pw-brand" href="#desk"><Glyph name="brand" /><span>Crosscheck<small>Public research workspace</small></span></a>
+        <a href="/filings" className="pw-reader-link pw-mobile-filings">Filing reader <span aria-hidden="true">↗</span></a>
+      </header>
+      <nav className="pw-nav" aria-label="Research workspace"><div>
+        <p className="pw-nav-label">Workspace</p>
+        {sections.map(s => <a href={`#${s}`} key={s} aria-current={section === s ? "page" : undefined}><Glyph name={s} />{desks[s].title}</a>)}
+      </div></nav>
+      <div className="pw-sidebar-footer"><a href="/filings" className="pw-reader-link">Filing reader{edition !== "current" && " (outside replay)"} <span aria-hidden="true">↗</span></a></div>
+    </aside>
+    <div className="pw-workspace-content">
     <main id="pw-main" tabIndex={-1} className="pw-wrap">
       <div className="pw-title-row"><div><p className="pw-kicker"><span className="pw-rule" aria-hidden="true" />{page.section} / Public edition</p>
         <h1 ref={heading} tabIndex={-1}>{page.title}</h1><p className="pw-deck">{page.intro}</p></div>
@@ -262,6 +268,7 @@ export default function ResearchWorkspace({ initialMode }: { initialMode: Mode }
       </>}
     </main>
     <footer className="pw-wrap pw-footer"><span><strong>Crosscheck</strong> · Financial education. No investment advice or trades. Risk Lab holdings are fictional.</span><a href="/filings">Standalone filing review →</a></footer>
+    </div>
     {source && <SourceReader fact={source} close={() => inspect(null)} />}
   </div>;
 }

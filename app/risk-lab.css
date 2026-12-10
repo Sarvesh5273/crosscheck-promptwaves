@@ -1,26 +1,24 @@
 .risk-lab {
-  --rl-ink: #18352e;
-  --rl-muted: #51645d;
-  --rl-line: #ced8cf;
-  --rl-panel: #f4f7f1;
+  --rl-ink: var(--dashboard-ink);
+  --rl-muted: var(--dashboard-muted);
+  --rl-line: var(--dashboard-line);
+  --rl-panel: var(--dashboard-soft);
   min-width: 0;
   padding: clamp(16px, 2.5vw, 30px);
   border: 1px solid var(--rl-line);
-  border-radius: 10px;
-  background: #fffefa;
+  border-radius: var(--dashboard-radius);
+  background: var(--dashboard-card);
   color: var(--rl-ink);
-  font-size: 14px;
-  line-height: 1.5;
+  font: 14px/1.5 var(--dashboard-font);
   text-align: left;
 }
 .risk-lab .rl-kicker {
   margin: 0 0 4px;
   color: var(--rl-muted);
-  font: 650 11px/1.5 var(--mono, monospace);
-  letter-spacing: .08em;
-  text-transform: uppercase;
+  font-weight: 550;
+  font-size: 12px;
 }
-.risk-lab h2 { margin: 0 0 6px; font: 500 clamp(26px, 3vw, 36px)/1.15 var(--serif, Georgia, serif); }
+.risk-lab h2 { margin: 0 0 6px; font: 650 clamp(20px, 2.5vw, 28px)/1.2 var(--dashboard-font); letter-spacing: -.03em; }
 .risk-lab h3 { margin: 0 0 5px; font-size: 19px; line-height: 1.3; }
 .risk-lab p { margin: 0; }
 .risk-lab .rl-header > p:last-child, .risk-lab .rl-shocks > p, .risk-lab details p { max-width: 83ch; color: var(--rl-muted); }
@@ -36,33 +34,34 @@
 .risk-lab input, .risk-lab select {
   display: block;
   width: 100%; min-width: 0; min-height: 40px; margin: 4px 0 0;
-  border: 1px solid #788c7e; border-radius: 4px; padding: 6px 10px;
-  background: #fff; color: var(--rl-ink); font: inherit; font-size: 16px;
+  border: 1px solid var(--dashboard-input); border-radius: 8px; padding: 6px 10px;
+  background: var(--dashboard-card); color: var(--rl-ink); font: inherit; font-size: 16px;
 }
 .risk-lab .rl-shocks form { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; }
 .risk-lab .rl-shocks label:first-child { flex: 0 1 225px; }
 .risk-lab .rl-shocks label:nth-child(2) { flex: 0 1 135px; }
 .risk-lab button {
-  min-height: 40px; padding: 7px 14px; border: 1px solid #809481; border-radius: 4px;
-  color: var(--rl-ink); background: #fff; font-size: 13px; font-weight: 650; line-height: 1.4;
+  min-height: 40px; padding: 7px 14px; border: 1px solid var(--rl-line); border-radius: 8px;
+  color: var(--rl-ink); background: var(--dashboard-card); font-size: 13px; font-weight: 600; line-height: 1.4;
 }
-.risk-lab .rl-primary { border-color: #204a3d; background: #204a3d; color: white; font-weight: 650; }
-.risk-lab button:not(:disabled):hover { box-shadow: inset 0 0 0 1px currentColor; }
-.risk-lab button:disabled { background: #eef1eb; color: #647469; border-color: var(--rl-line); }
-.risk-lab :focus-visible { outline: 3px solid #426f42; outline-offset: 2px; }
+.risk-lab .rl-primary { border-color: var(--dashboard-action); background: var(--dashboard-action); color: var(--dashboard-action-ink); }
+.risk-lab button:not(:disabled, .rl-primary):hover { background: var(--rl-panel); }
+.risk-lab .rl-primary:not(:disabled):hover { background: var(--dashboard-action-hover); }
+.risk-lab button:disabled { background: var(--rl-panel); color: var(--rl-muted); border-color: var(--rl-line); }
+.risk-lab :focus-visible { outline: 2px solid var(--dashboard-focus); outline-offset: 2px; }
 .risk-lab .rl-comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 12px 0; }
-.risk-lab .rl-book { min-width: 0; padding: clamp(12px, 2vw, 20px); border: 1px solid var(--rl-line); border-radius: 7px; }
-.risk-lab .rl-book:first-child { background: var(--rl-panel); border-color: #aabdac; }
+.risk-lab .rl-book { min-width: 0; padding: clamp(12px, 2vw, 20px); border: 1px solid var(--rl-line); border-radius: var(--dashboard-radius); }
+.risk-lab .rl-book:first-child { background: var(--dashboard-positive-soft); border-color: var(--dashboard-positive-line); }
 .risk-lab h4 { margin: 0; font-size: 14px; }
-.risk-lab .rl-value { margin: 7px 0 1px; font: 500 clamp(23px, 3vw, 34px)/1.16 var(--serif, Georgia, serif); overflow-wrap: anywhere; }
+.risk-lab .rl-value { margin: 7px 0 1px; font: 700 clamp(23px, 3vw, 34px)/1.16 var(--dashboard-font); letter-spacing: -.04em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .risk-lab .rl-book p, .risk-lab .rl-note { color: var(--rl-muted); font-size: 12px; }
-.risk-lab .rl-bar { margin: 14px 0 9px; height: 5px; background: #dce2d8; border-radius: 3px; overflow: hidden; }
-.risk-lab .rl-bar i { display: block; height: 100%; background: #637e70; }
-.risk-lab .rl-book:first-child .rl-bar i { background: #245340; }
+.risk-lab .rl-bar { margin: 14px 0 9px; height: 5px; background: var(--rl-line); border-radius: 3px; overflow: hidden; }
+.risk-lab .rl-bar i { display: block; height: 100%; background: var(--rl-muted); }
+.risk-lab .rl-book:first-child .rl-bar i { background: var(--dashboard-positive); }
 .risk-lab .rl-book dl { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; margin: 0; font-size: 13px; }
 .risk-lab .rl-book dt { color: var(--rl-muted); }
 .risk-lab dd { margin: 0; font-variant-numeric: tabular-nums; text-align: right; }
-.risk-lab .rl-report { border-inline-start: 3px solid #547e59; padding: 2px 12px; }
+.risk-lab .rl-report { border-inline-start: 3px solid var(--dashboard-positive); padding: 2px 12px; }
 .risk-lab .rl-report p { margin-top: 4px; }
 .risk-lab .rl-scroll { max-width: 100%; overflow-x: auto; margin: 16px 0 7px; }
 .risk-lab table { width: 100%; border-collapse: collapse; min-width: 640px; font-size: 13px; line-height: 1.4; }
@@ -72,8 +71,11 @@
 .risk-lab th { font-weight: 600; }
 .risk-lab thead { background: var(--rl-panel); color: var(--rl-muted); }
 .risk-lab tfoot { font-weight: 650; }
-.risk-lab [role="alert"] { color: #832f1e; font-weight: 600; }
+.risk-lab [role="alert"] { color: var(--dashboard-negative); font-weight: 600; }
 @media (max-width: 540px) {
   .risk-lab .rl-shocks label:first-child, .risk-lab .rl-shocks label:nth-child(2) { flex: 1 1 120px; }
   .risk-lab .rl-comparison { grid-template-columns: 1fr; }
+}
+@media (max-width: 380px) {
+  .risk-lab .rl-shocks label:first-child, .risk-lab .rl-shocks label:nth-child(2) { flex-basis: 100%; }
 }

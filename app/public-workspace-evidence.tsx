@@ -130,12 +130,14 @@ export function EarningsBridge({ facts, inspect }: { facts: PublicFact[]; inspec
   const anchor = bridge?.anchor;
   const unit = anchor?.unit === "INR crore" ? "₹ crore" : anchor?.unit ?? "";
   return <section className="pw-panel pw-bridge" aria-labelledby="pw-bridge-title">
-    <p className="pw-kicker">Financials / Reconciliation</p><h2 id="pw-bridge-title">Earnings bridge</h2>
-    {anchor && <p className="pw-muted">Year-on-year change in group profit · {anchor.months} months ended {displayDate(anchor.periodEnd)} · {unit}</p>}
-    {options.length > 1 && <label className="pw-select-label">Period
-      <select value={anchor?.id} onChange={e => setPeriod(e.target.value)}>
-        {options.map(b => <option key={b.anchor.id} value={b.anchor.id}>{b.anchor.months} months to {displayDate(b.anchor.periodEnd)}</option>)}
-      </select></label>}
+    <div className="pw-panel-head">
+      <div><p className="pw-kicker">Financials / Reconciliation</p><h2 id="pw-bridge-title">Earnings bridge</h2></div>
+      {options.length > 1 && <label className="pw-select-label">Period
+        <select value={anchor?.id} onChange={e => setPeriod(e.target.value)}>
+          {options.map(b => <option key={b.anchor.id} value={b.anchor.id}>{b.anchor.months} months to {displayDate(b.anchor.periodEnd)}</option>)}
+        </select></label>}
+    </div>
+    {anchor && <p className="pw-muted">Year-on-year group profit · {anchor.months} months ended {displayDate(anchor.periodEnd)}</p>}
     {bridge && bridge.rows.length > 0 ? <BridgeChart rows={bridge.rows} unit={unit} inspect={inspect} /> : <>
       <p className="pw-empty">Bridge unavailable. {bridge?.issue ??
         "Both periods need comparable source cells for operating revenue, other income, total expenses, net tax and group profit."}</p>
@@ -144,24 +146,35 @@ export function EarningsBridge({ facts, inspect }: { facts: PublicFact[]; inspec
 }
 
 function BridgeChart({ rows, unit, inspect }: { rows: BridgeRow[]; unit: string; inspect: Inspect }) {
-  const min = Math.min(0, ...rows.map(r => r.end)), max = Math.max(0, ...rows.map(r => r.end));
+  const endpoints = rows.flatMap(row => [row.start, row.end]);
+  const min = Math.min(0, ...endpoints), max = Math.max(0, ...endpoints);
   const span = max - min || 1;
-  const signed = (n: number) => n > 0 ? `+${amount(n)}` : amount(n);
+  const point = (value: number) => `${(value - min) * 100 / span}%`;
+  const signed = (n: number) => `${n < 0 ? "−" : n > 0 ? "+" : ""}${amount(Math.abs(n))}`;
   const calculation = [amount(rows[0].contribution), ...rows.slice(1, -1).map(row =>
     `${row.contribution < 0 ? "−" : "+"} ${amount(Math.abs(row.contribution))}`)].join(" ");
   return <>
     <figure className="pw-waterfall">
-      <figcaption className="pw-kicker">Contributions to the profit change · {unit}</figcaption>
-      {rows.map(row => <div className="pw-water-row" key={row.label}>
-        <div className="pw-water-label"><button type="button" onClick={() => inspect(row.current)}
-          aria-label={`Inspect ${row.label} for ${displayDate(row.current.periodEnd)}`}>{row.label}{row.metric === "net-profit" ? " change" : ""} <span aria-hidden="true">↗</span></button>
-          <strong>{signed(row.contribution)}</strong></div>
-        <div className="pw-water-track" aria-hidden="true"><span className={`pw-water-bar ${row.contribution < 0 ? "expense" : "total"}`} style={{
-          left: `${(Math.min(row.start, row.end) - min) * 100 / span}%`, width: `${Math.abs(row.start - row.end) * 100 / span}%`,
-        }} /></div>
-      </div>)}
+      <figcaption className="pw-water-caption"><strong>Running change in group profit</strong><span>{unit}</span></figcaption>
+      <div className="pw-water-scale" aria-hidden="true"><div><span>{amount(min)}</span>{max !== min && <span>{amount(max)}</span>}</div></div>
+      {rows.map((row, index) => {
+        const total = row.metric === "net-profit";
+        return <div className={`pw-water-row${total ? " is-total" : ""}`} key={row.metric}>
+          <button className="pw-water-label" type="button" onClick={() => inspect(row.current)}
+            aria-label={`Inspect ${row.label} for ${displayDate(row.current.periodEnd)}`}>{row.label}{total ? " change" : ""} <span aria-hidden="true">↗</span></button>
+          <div className="pw-water-track" aria-hidden="true">
+            <span className="pw-water-zero" style={{ left: point(0) }} />
+            {index > 0 && <span className="pw-water-connector incoming" style={{ left: point(total ? row.end : row.start) }} />}
+            {!total && <span className="pw-water-connector" style={{ left: point(row.end) }} />}
+            <span className={`pw-water-bar ${total ? "net" : row.contribution < 0 ? "expense" : ""}`} style={{
+              left: point(Math.min(row.start, row.end)), width: `${Math.abs(row.end - row.start) * 100 / span}%`,
+            }} />
+          </div>
+          <strong className="pw-water-value">{signed(row.contribution)}</strong>
+        </div>;
+      })}
     </figure>
-    <p className="pw-footnote">Changes in operating revenue plus other income, less changes in expenses and net tax, reconcile to the change in reported group profit. Net tax includes current tax and signed deferred tax.</p>
+    <p className="pw-footnote">Each line starts where the previous line ended. The last bar shows the total change from zero. Net tax includes current tax and signed deferred tax.</p>
     <details className="pw-fold"><summary>Check the accounting and both source cells</summary>
       <p>{calculation} = {amount(rows[4].contribution)} {unit}.</p>
       {rows.map(r => <div className="pw-bridge-proof" key={r.metric}><strong>{r.label}</strong>

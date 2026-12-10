@@ -57,7 +57,7 @@ function PeriodTable({ result }: { result: Comparison }) {
 export default function PublicFilings() {
   const quarter = publicFilingComparison("quarter");
   const halfYear = publicFilingComparison("halfYear");
-  return <>
+  return <div className="public-filing-review">
     <header className="masthead">
       <div className="shell masthead-inner public-masthead"><strong className="brand">Crosscheck</strong>
         <span className="masthead-label">Public filings</span><span className="offline-label">Historical filing</span></div>
@@ -100,5 +100,5 @@ export default function PublicFilings() {
         </div>
       </section>
     </main>
-  </>;
+  </div>;
 }
