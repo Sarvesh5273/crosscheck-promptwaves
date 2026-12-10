@@ -2,7 +2,9 @@
 
 [![Crosscheck — Right number. Wrong period. Infosys reported ₹49,244 crore for three months and ₹97,454 crore for six months.](docs/media/crosscheck-banner.webp)](https://crosscheck-promptwaves.vercel.app/)
 
-**Can a real filing support the wrong headline?** Crosscheck is an evidence-first research desk for first-time Indian investors, built for **PromptWaves · Signal in the noise**. Start with an Infosys claim, open the exact filing passage, then see what the evidence changes in the desk.
+**Can a real filing support the wrong headline?**
+
+Crosscheck is an evidence-first research desk for first-time Indian investors, built for **PromptWaves · Signal in the noise**. Start with an Infosys claim, open the exact filing passage, then see what the evidence changes in the desk.
 
 **[Live Research Desk](https://crosscheck-promptwaves.vercel.app/) · [Watch the 1:51 demo](https://crosscheck-promptwaves.vercel.app/demo) · [Check a claim](https://crosscheck-promptwaves.vercel.app/check)**
 
@@ -12,7 +14,9 @@
 
 > For the quarter ended September 30, 2026, Infosys reported consolidated operating revenue of INR 97,454 crore.
 
-Paste it into [Quick Check](https://crosscheck-promptwaves.vercel.app/check). It returns **Contradicted**. Open **Revenue from operations** to see why: **₹49,244 crore** is the quarterly figure, and **₹97,454 crore** covers six months. Both numbers appear in the [same SEC exhibit](https://www.sec.gov/Archives/edgar/data/1067491/000106749126000042/exv99w03.htm).
+1. Paste the claim into [Quick Check](https://crosscheck-promptwaves.vercel.app/check).
+2. Look for **Contradicted**, then open **Revenue from operations**.
+3. Compare the periods in the [same SEC exhibit](https://www.sec.gov/Archives/edgar/data/1067491/000106749126000042/exv99w03.htm): **₹49,244 crore** is the quarter; **₹97,454 crore** covers six months.
 
 [![Quick Check contradicts the quarterly claim and opens the filing row showing ₹49,244 crore for three months.](docs/media/quick-check.gif)](https://crosscheck-promptwaves.vercel.app/demo)
 
@@ -97,36 +101,55 @@ The Research Desk, Market Shock, Analyst Council and Evidence Library share a pu
 
 The browser and CLI verifier use the same evidence registry. Signed receipts bind a review to its session, cutoff and parent. The private desk and analysis endpoints remain locked (`403`); restricted price data and historical portfolio books are not included.
 
-| Execution path | What runs | Additional requirements |
-|---|---|---|
-| Research Desk, Market Shock and `check:evidence` | Source-linked filings, reporting bases, multi-claim verification, before/after and dated replay. Text and UTF-8 text/HTML documents; official-source lookup is bounded. | No key for local snapshots and deterministic analysis. See [public runtime](docs/public-runtime.md) for deployment. |
-| Risk Lab | Compare user-defined, funded allocation requests with a capped fictional book. Apply successive shocks and inspect cash, position contributions, peak value and the next-allocation lock. | Runs locally in the browser. These are user-selected assumptions, not historical shares or trading returns. |
-| Company and currency forecast studies | One direction for Infosys's next reported consolidated net margin and a separate direction for the ECB INR-per-EUR reference after 20 published observations. The detail panels show the settling measures, sample sizes and matched Brier losses, including losses to a constant benchmark. | Reviewed EDGAR and ECB inputs included; no NSE prices. An eligible **current** issue requires the first-write receipt store and signing key. Replay is never a prospective issue. |
-| `npm test` | Deterministic unit and integration tests, including controlled inputs and provider protocol fixtures | Node; the real Redis integration test also requires `redis-server` and `redis-cli` on `PATH`, and reports a skip without them |
-| `npm run check:council` | Actual analyst → rebuttal → judge calls over the **public filing facts**. Missing configuration, rejected output and partial inference are explicit | A supported model runtime; for Groq, put `GROQ_API_KEY` in the server's untracked `.env.local`. The command can incur provider charges |
-| Indian equity forecast and historical portfolio engines | Inspectable code for price-direction forecasts, next-open execution, NAV and drawdown. No public stock forecast or named-stock trading record is supplied. | Authorized input series with verified exchange sessions, price basis, corporate actions, source and cutoff. See [input contracts](docs/operation.md). |
+- **Research Desk, Market Shock, and `check:evidence`.** Source-linked filings, reporting bases, multi-claim verification, before/after comparison, and dated replay. Accepts pasted text and UTF-8 text/HTML files. Official-source lookup is bounded. Local snapshots and deterministic checks need no key; see the [public runtime guide](docs/public-runtime.md) for deployment.
+- **Risk Lab.** Compare funded allocations with a capped fictional portfolio. Apply successive shocks and inspect cash, position contributions, peak value, and the next-allocation lock. Runs in the browser using user-selected assumptions, not historical trading returns.
+- **Company and currency forecasts.** Estimate the direction of Infosys’s next reported consolidated net margin and of the ECB INR-per-EUR reference after 20 published observations. Panels show settlement rules, sample sizes, and matched Brier losses. Reviewed EDGAR and ECB inputs are included; NSE prices are not. Issuing a current forecast requires signed, first-write receipt storage. Replay does not issue a prospective forecast.
+- **Local tests.** `npm test` runs unit and integration checks, including provider fixtures. Redis integration tests require `redis-server` and `redis-cli`; they report a skip when the tools are missing.
+- **Live Council check.** `npm run check:council` makes real analyst, rebuttal, and judge calls on public filing facts and reports missing configuration, rejected output, or partial inference. It requires a supported runtime. For Groq, put `GROQ_API_KEY` in an untracked `.env.local`; the command can incur provider charges.
+- **Equity and historical portfolio engines.** Inspectable code for price direction, next-open execution, NAV, and drawdown. No public stock forecast or named-stock trading record is supplied. See the [input contracts](docs/operation.md) for data rights, exchange sessions, price basis, corporate actions, and cutoffs.
 
 ### Forecasts and benchmarks
 
-| Target at the December 2026 milestone | Estimate | Matched historical Brier loss (model / constant 50%) |
+| December 2026 target | Estimate | Brier loss: model / 50% |
 |---|---:|---:|
-| Infosys consolidated net margin for the December quarter is lower than for September | 64% | 0.2684 / 0.2500 · 8 scored quarters from 33 verified quarters |
-| One euro buys more rupees than the 9 December ECB reference rate on the 20th subsequent published observation | 53.90% | 0.2556 / 0.2500 · 151 scored windows |
+| Infosys consolidated net margin lower than in September | 64% | 0.2684 / 0.2500 |
+| ECB INR per EUR higher on the 20th observation after December 9 | 53.90% | 0.2556 / 0.2500 |
 
-Lower Brier loss is better: **both models lost to constant 50%**. These are historical evaluation scores, not live performance or share-price forecasts. The interface distinguishes a study from an estimate actually issued and signed within its prospective window.
+The Infosys evaluation scored 8 quarters from 33 verified quarters. The currency evaluation scored 151 windows. Lower Brier loss is better, so **both models lost to constant 50%** in these historical checks. These are not live performance scores or share-price forecasts. The desk distinguishes a study from an estimate issued and signed within its prospective window.
 
 ## Eight handbook requirements
 
-| Handbook requirement | Implementation | Evidence / test | Boundary |
-|---|---|---|---|
-| **1. Researches** | [Public registry](src/lib/public-registry.ts), [official-reference acquisition](src/lib/public-acquisition.ts), [filing calculations](src/lib/public-filings.ts) and [BIS policy-rate observations](src/lib/public-bis.ts). | [Source tests](tests/public-registry.test.ts) distinguish reporting periods, issuer guidance and attributed speakers; [acquisition tests](tests/public-acquisition.test.ts) reject mismatched origins and future records. | Earnings-call concerns are not retail sentiment. On-demand checks of approved sources are not a live Indian equity ticker. |
-| **2. Debates** | The [council](src/lib/council.ts) gives separate contexts to fundamental, quant and sceptic analysts. A rebuttal addresses an actual finding before the judge resolves or retains differences. | [Protocol tests](tests/council.test.ts) cover both consensus and disagreement. `npm run check:council` runs the real five stages on SEC facts. | No invented dissent or fallback transcript. Source-rendered wording is labeled separately from model prose. |
-| **3. Commits to a forecast** | [Operating outcome](src/lib/filing-forecast.ts), [ECB currency direction](src/lib/public-fx.ts) and [signed issuance](src/lib/public-issuance.ts). The [separate equity engine](src/lib/forecast.ts) and its [sensitivity study](src/lib/sensitivity.ts) remain inspectable. | [Filing tests](tests/filing-forecast.test.ts), [FX tests](tests/public-fx.test.ts) and [issuance tests](tests/public-issuance.test.ts) cover cutoffs, benchmarks and immutable first writes. | Neither public target is a share-price forecast. Reconstructed scores are not prospective wins. |
-| **4. Cites claims** | The [filing reader](app/public-filings.tsx) shows exhibit links, periods, units and formulas. The [verifier](src/lib/ingestion.ts) binds claims to registered observations. | `npm run check:evidence` contradicts a half-year figure presented as quarterly. [Filing tests](tests/public-filings.test.ts) check which exhibit columns supply the amounts. | A valid source ID alone does not establish a correct interpretation. |
-| **5. Rejects manipulation** | The [public verifier](src/lib/public-shock.ts) makes claim-level decisions. A correct financial fact can be recovered from an independent original even when part of the submitted file is quarantined. | [Shock tests](tests/public-shock.test.ts) cover true paraphrases, wrong units, partial support, conflicts, withdrawals and document isolation. [API tests](tests/public-research-api.test.ts) bind mutations to a public session and cutoff. | Repetition is not independent evidence. Unrecognized wording may remain unverified even when true. |
-| **6. Manages risk** | The [paper engine](src/lib/portfolio.ts) plans from prior closes, fills at the next verified open, accounts for fees, and enforces cash funding and 20% name / 30% sector target limits on ₹100,000. The [stress engine](src/lib/observed-stress.ts) measures simultaneous shocks. | [Portfolio tests](tests/portfolio.test.ts) reconcile fills, NAV and drawdown actions; [stress tests](tests/observed-stress.test.ts) check each position's contribution. | Target limits can drift after execution. Controlled tests do not establish historical trading performance. |
-| **7. Explains simply** | The [filing reader](app/public-filings.tsx) shows a plain-language quarterly finding, its half-year comparator and expandable calculations. | [Presentation tests](tests/public-filings.test.ts) check named sections and disclosures. The [browser audit](docs/accessibility.md) records keyboard and zoom results. | Text interface; no voice or Indian-language support is claimed. |
-| **8. Stays within guardrails** | [Signed receipts](src/lib/receipt.ts) authenticate state. The [provider guard](src/lib/spend-guard.ts) bounds requests and retries, and reserves spend for metered inference. Models cannot set probabilities, balances or orders. | [API tests](tests/api.test.ts) reject private operations before reading input. [Budget tests](tests/spend-guard.test.ts) exercise atomic Redis admission and settlement. | Educational, paper-only research. **No brokerage connection, real trades or promised returns.** |
+1. **Researches.** The [public registry](src/lib/public-registry.ts) combines [official-reference acquisition](src/lib/public-acquisition.ts), [filing calculations](src/lib/public-filings.ts), and [BIS policy-rate observations](src/lib/public-bis.ts).
+
+   **Evidence:** [Source tests](tests/public-registry.test.ts) distinguish periods, guidance, and speakers. [Acquisition tests](tests/public-acquisition.test.ts) reject mismatched origins and future records. **Boundary:** Earnings-call concerns do not represent retail sentiment; approved-source checks do not provide a live ticker.
+
+2. **Debates.** The [Council](src/lib/council.ts) gives fundamental, quant, and sceptic analysts separate contexts. A rebuttal addresses an actual finding before the judge resolves or retains differences.
+
+   **Evidence:** [Protocol tests](tests/council.test.ts) cover consensus and disagreement. `npm run check:council` runs all five stages on SEC facts. **Boundary:** Source-rendered wording is labeled separately from model prose. Dissent and transcripts are never invented.
+
+3. **Commits to a forecast.** The public targets are an [operating outcome](src/lib/filing-forecast.ts) and [ECB currency direction](src/lib/public-fx.ts), with [signed issuance](src/lib/public-issuance.ts). A separate [equity engine](src/lib/forecast.ts) and [sensitivity study](src/lib/sensitivity.ts) are also inspectable.
+
+   **Evidence:** [Filing](tests/filing-forecast.test.ts), [FX](tests/public-fx.test.ts), and [issuance](tests/public-issuance.test.ts) tests cover cutoffs, benchmarks, and immutable first writes. **Boundary:** The public targets do not predict share prices. Reconstructed scores do not count as prospective wins.
+
+4. **Cites claims.** The [filing reader](app/public-filings.tsx) shows exhibit links, periods, units, and formulas. The [verifier](src/lib/ingestion.ts) binds claims to registered observations.
+
+   **Evidence:** `npm run check:evidence` rejects the half-year figure presented as quarterly. [Filing tests](tests/public-filings.test.ts) verify the source columns. **Boundary:** A valid source ID alone does not prove the interpretation.
+
+5. **Rejects manipulation.** The [public verifier](src/lib/public-shock.ts) checks individual assertions and can recover a correct financial fact from an independent original even when part of an input is quarantined.
+
+   **Evidence:** [Shock tests](tests/public-shock.test.ts) cover paraphrases, wrong units, partial support, conflicts, withdrawals, and isolation. [API tests](tests/public-research-api.test.ts) bind mutations to a session and cutoff. **Boundary:** Repeating a claim adds no independent evidence. Unrecognized wording may leave a true claim unverified.
+
+6. **Manages risk.** The [paper engine](src/lib/portfolio.ts) plans from prior closes and fills at the next verified open. It accounts for fees and enforces cash funding and 20% name / 30% sector targets on ₹100,000. The [stress engine](src/lib/observed-stress.ts) measures simultaneous shocks.
+
+   **Evidence:** [Portfolio tests](tests/portfolio.test.ts) reconcile fills, NAV, and drawdown actions. [Stress tests](tests/observed-stress.test.ts) check each position’s contribution. **Boundary:** Targets can drift after execution. Controlled tests do not establish historical trading performance.
+
+7. **Explains simply.** The [filing reader](app/public-filings.tsx) presents the quarterly finding in plain language, with a half-year comparison and expandable calculations.
+
+   **Evidence:** [Presentation tests](tests/public-filings.test.ts) check named sections and disclosures. The [browser audit](docs/accessibility.md) records keyboard and zoom checks. **Boundary:** The live interface is text-based; voice and Indian-language support are outside its scope.
+
+8. **Stays within guardrails.** [Signed receipts](src/lib/receipt.ts) authenticate state. The [provider guard](src/lib/spend-guard.ts) bounds requests and retries and reserves spend for metered inference. Models cannot change probabilities, balances, or orders.
+
+   **Evidence:** [API tests](tests/api.test.ts) reject private operations before reading input. [Budget tests](tests/spend-guard.test.ts) exercise atomic Redis admission and settlement. **Boundary:** Educational, paper-only research; no brokerage connection, real trades, or promised returns.
 
 ## Technical evaluation
 
@@ -135,7 +158,7 @@ Lower Brier loss is better: **both models lost to constant 50%**. These are hist
 - **Efficiency:** independent analysts can run concurrently. Stage reuse checks the model, input, evidence dependencies, prompt version and prior result. An unchanged claim does not require new inference.
 - **Testing:** **246 tests** pass, including the Redis integration suite. The two-worker proof used real local Redis over TLS: an identical retry returned the same signed result; stale parents and cross-browser mutations were rejected; during a Redis outage the research API returned `503` and `/filings` remained available. No paid inference ran in this proof.
 - **Accessibility:** see the [checkpoint audit](docs/accessibility.md) for keyboard operation, semantic structure, focus, contrast and the scope of the browser checks.
-- **Problem-statement alignment:** the eight rows above distinguish implemented mechanisms, runnable public evidence and data-dependent functionality.
+- **Problem-statement alignment:** the eight requirements above distinguish implemented mechanisms, runnable public evidence and data-dependent functionality.
 
 To reproduce from an installed checkout:
 
@@ -144,16 +167,28 @@ npm test
 npm run check:evidence
 npm run typecheck
 npm run build
-python3 scripts/prove-public-workers.py   # local Redis, redis-cli and openssl; no Groq calls
-npm run export:public                     # standalone filing reader only
+python3 scripts/prove-public-workers.py
+npm run export:public
 ```
+
+The worker proof uses local Redis, `redis-cli`, and OpenSSL without calling Groq. `npm run export:public` exports the standalone filing reader.
 
 Chrome checks on the interactive desk covered mixed claims, contaminated HTML, restoring a receipt after reload, keyboard focus returning from source inspection and 320-pixel reflow. The [checkpoint accessibility audit](docs/accessibility.md) documents additional measurements specific to the retained filing reader.
 
 ## Limits and disclosures
 
-Forecasts are estimates, not evidence of predictive superiority. Historical paper simulations are not a trading record and do not establish achievable fills. Legal access to a quote, permission to retain history, permission to display it publicly, publication of derivatives and permission to send data to a model are separate. This repository does not supply any market-data licence. See the [SEC EDGAR reuse FAQ](https://www.sec.gov/files/about/webmaster-faq.htm), [NSE data policy](https://archives.nseindia.com/web/sites/default/files/inline-files/NSE_Data_Sharing%26Usage_Policy.pdf) and [SEBI educational-use circular](https://www.sebi.gov.in/sebi_data/attachdocs/may-2026/1778242522289.pdf).
+### Forecasts and data rights
+
+Forecasts are estimates, not evidence of predictive superiority. Historical paper simulations are not a trading record and do not establish achievable fills.
+
+Legal access to a quote, permission to retain history, permission to display it publicly, publication of derivatives, and permission to send data to a model are separate. This repository does not supply any market-data licence. See the [SEC EDGAR reuse FAQ](https://www.sec.gov/files/about/webmaster-faq.htm), [NSE data policy](https://archives.nseindia.com/web/sites/default/files/inline-files/NSE_Data_Sharing%26Usage_Policy.pdf), and [SEBI educational-use circular](https://www.sebi.gov.in/sebi_data/attachdocs/may-2026/1778242522289.pdf).
+
+### Sources and attribution
 
 The Evidence Library identifies each EDGAR exhibit, reporting basis and exact source location. Supplementary sources are the [PIB Ministry of Finance release](https://www.pib.gov.in/PressReleasePage.aspx?PRID=2120509) ([PIB copyright policy](https://pib.gov.in/content/102_2_Copyright-Policy.aspx)), Reserve Bank of India via [BIS, daily series D.IN](https://data.bis.org/topics/CBPOL/BIS,WS_CBPOL,1.0/D.IN) ([BIS terms](https://data.bis.org/help/legal)), and [ECB reference exchange rates](https://data.ecb.europa.eu/data/datasets/EXR/EXR.D.INR.EUR.SP00.A) ([reuse policy](https://www.ecb.europa.eu/stats/ecb_statistics/governance_and_quality_framework/html/usage_policy.en.html)). A statistical observation is not an MPC vote. Crosscheck's calculations and interpretations are not those publishers' recommendations.
 
-**Stack and AI assistance:** TypeScript, Next.js App Router, React, Zod, Node.js tests and cryptography. OpenCode and its coding/review agents assisted implementation, testing and packaging; Codex assisted project preparation. Runtime Groq routing uses `openai/gpt-oss-20b` for fundamental, quant and rebuttal roles, and `openai/gpt-oss-120b` for sceptic and judge. Local Ollama inference is supported when separately configured. No model is required to view the filing, verify the period comparison or run the offline test suite.
+### Stack and AI assistance
+
+- **Stack:** TypeScript, Next.js App Router, React, Zod, Node.js tests, and cryptography.
+- **Council models:** `openai/gpt-oss-20b` for fundamental, quant, and rebuttal; `openai/gpt-oss-120b` for sceptic and judge. Local Ollama inference is supported when separately configured. Viewing filings, verifying the period comparison, and running offline tests do not require a model.
+- **Development tools:** OpenCode and its coding/review agents assisted implementation, testing, and packaging. Codex assisted project preparation.
