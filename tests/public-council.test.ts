@@ -25,9 +25,8 @@ test("compact public analyst choices retain the cited filing IDs, conditions and
     assert.ok(reading && reading.id.startsWith("@"));
     const other = sent.interpretations.find((r: {id: string}) => r.id === "infy-q2");
     seen.add(schema.name);
-    const answer = {role: schema.name, lead: other.id, test: other.conditionIds[0], counter: reading.id,
-      ...(schema.schema.properties.ground ? {ground: "limits-the-inference"} :
-        {thesis: "Revenue supports a historical business comparison.", assessment: "qualifies", reason: "Net margin qualifies the comparison of operating revenue."})};
+    assert.deepEqual(Object.keys(schema.schema.properties), ["role", "lead", "test", "counter", "ground"]);
+    const answer = {role: schema.name, lead: other.id, test: other.conditionIds[0], counter: reading.id, ground: "limits-the-inference"};
     return Response.json({model: wire.model, choices:[{finish_reason:"stop", message:{content:JSON.stringify(answer)}}]});
   });
   const r = await runCouncil(packet);
@@ -39,6 +38,56 @@ test("compact public analyst choices retain the cited filing IDs, conditions and
     assert.ok(packet.conditions?.some(c => c.id === f.conditionId));
   }
 });
+
+test("compact fundamental repairs an unsupported measure with a distinct source-backed pair even for reported levels alone", async t => {
+  mockProvider(t);
+  const levels = factsAt(cutoff).filter(f => ["operating-revenue", "net-profit"].includes(f.metric) &&
+    f.basis === "INR" && f.months === 3 && f.periodEnd === "2026-09-30");
+  const packet = { ...buildPublicCouncilPacket(levels, cutoff), compactWire: true as const };
+  const [revenue, profit] = packet.interpretations!;
+  assert.equal(revenue.id, "infy-q2");
+  assert.equal(profit.id, "infy-sec-profit");
+  let returnSelfPair = false;
+  t.mock.method(globalThis, "fetch", async (_url: URL, init: RequestInit) => {
+    const wire = JSON.parse(String(init.body));
+    const { name: role, schema } = wire.response_format.json_schema;
+    if (role !== "fundamental") return new Response(null, { status: 403 });
+    const { packet: sent, context } = JSON.parse(wire.messages[1].content);
+    const lead = sent.evidence.find((e: { id: string }) => e.id === revenue.id);
+    const counter = sent.evidence.find((e: { id: string }) => e.id !== lead.id);
+    const testId = Object.keys(lead.tests).find(id => lead.tests[id].includes("later filing"));
+    let answer;
+    if (schema.properties.lead) {
+      answer = { role, lead: lead.id, test: testId, counter: counter.id, ground: "limits-the-inference",
+        thesis: "Operating income supports the revenue comparison." };
+    } else {
+      assert.deepEqual(Object.keys(schema.properties), ["role", "pair", "ground"]);
+      const position = Object.keys(context.positionAliases).find(k => context.positionAliases[k] === [lead.id, lead.id, testId].join("|"));
+      const counterAlias = (id: string) => Object.keys(context.counterAliases).find(k => context.counterAliases[k] === id);
+      const pair = `${position}:${counterAlias(counter.id)}`;
+      const self = `${position}:${counterAlias(lead.id)}`;
+      assert.ok(schema.properties.pair.enum.includes(pair));
+      assert.ok(!schema.properties.pair.enum.includes(self));
+      answer = { role, pair: returnSelfPair ? self : pair, ground: "limits-the-inference" };
+    }
+    return Response.json({ model: wire.model, choices: [{ finish_reason: "stop", message: { content: JSON.stringify(answer) } }] });
+  });
+  const result = await runCouncil(packet);
+  const attempts = result.attempts.filter(a => a.stage === "fundamental");
+  assert.deepEqual(attempts.map(a => [a.status, a.outputIssue]), [["invalid-output", "schema"], ["ok", null]]);
+  const finding = result.findings.find(f => f.role === "fundamental")!;
+  assert.equal(finding.thesis, revenue.statement);
+  assert.equal(finding.conditionId, "comparable_quarter");
+  assert.equal(finding.counterevidence?.readingId, profit.id);
+  assert.deepEqual(finding.objectionFactIds, profit.factIds);
+  assert.equal(finding.counterevidence?.ground, "limits-the-inference");
+
+  returnSelfPair = true;
+  const invalid = await runCouncil(packet);
+  assert.deepEqual(invalid.attempts.filter(a => a.stage === "fundamental").map(a => a.outputIssue), ["schema", "references"]);
+  assert.ok(!invalid.findings.some(f => f.role === "fundamental"));
+});
+
 function mockProvider(t: TestContext) {
   const old = [process.env.CROSSCHECK_MODEL_PROVIDER, process.env.GROQ_API_KEY];
   Object.assign(process.env, { CROSSCHECK_MODEL_PROVIDER: "groq", GROQ_API_KEY: "mock-only-public-routing-test" });
@@ -46,6 +95,48 @@ function mockProvider(t: TestContext) {
     if (old[i] === undefined) delete process.env[k]; else process.env[k] = old[i];
   }));
 }
+
+test("the compact public hearing uses five source selections on its first pass and keeps real dissent and citations", async t => {
+  mockProvider(t);
+  const packet = { ...buildPublicCouncilPacket(factsAt(cutoff), cutoff), compactWire: true as const };
+  const sentStages: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: URL, init: RequestInit) => {
+    const wire = JSON.parse(String(init.body));
+    const { name: role, schema: { properties } } = wire.response_format.json_schema;
+    const { packet: sent, context } = JSON.parse(wire.messages[1].content);
+    sentStages.push(role);
+    let answer;
+    if (role === "rebuttal") {
+      assert.deepEqual(Object.keys(properties), ["role", "response"]);
+      const selected = context.choices.find((row: { relation: string }) => row.relation === "challenges");
+      assert.ok(selected);
+      answer = { role, response: selected.key };
+    } else if (role === "judge") {
+      assert.equal(context.rebuttal.relation, "challenges");
+      assert.ok(context.findings.every((f: { attribution: string }) => f.attribution.includes("source-rendered")));
+      assert.ok(!properties.rationale);
+      const items = Object.entries(properties.issuer.properties) as [string, { enum: string[] }][];
+      answer = { role, decision: properties.decision.enum[0], basisUse: "limits", critique: "fundamental",
+        issuer: Object.fromEntries(items.map(([key, options]) => [key, options.enum[0]])) };
+    } else {
+      const lead = properties.lead.enum[role === "fundamental" ? 0 : 1];
+      const testId = sent.interpretations?.find((row: { id: string }) => row.id === lead)?.conditionIds[0] ??
+        Object.keys(sent.evidence.find((row: { id: string }) => row.id === lead).tests)[0];
+      answer = { role, lead, test: testId, counter: properties.counter.enum.find((id: string) => id !== lead), ground: "limits-the-inference" };
+    }
+    return Response.json({ model: wire.model, choices: [{ finish_reason: "stop", message: { content: JSON.stringify(answer) } }] });
+  });
+  const result = await runCouncil(packet);
+  assert.equal(result.status, "complete", JSON.stringify(result.attempts.map(a => [a.stage, a.outputIssue])));
+  assert.deepEqual(sentStages.toSorted(), stages.toSorted());
+  assert.ok(result.attempts.every(attempt => attempt.attempt === 1 && attempt.status === "ok"));
+  assert.equal(result.rebuttal?.relation, "challenges");
+  assert.ok(result.verdict?.synthesisSelection?.dissentOrigin);
+  assert.equal(result.verdict?.reservation?.role, "fundamental");
+  assert.equal(result.verdict?.issuerDispositions?.length, packet.reviewObservationIds?.length);
+  assert.ok(result.verdict?.factIds.length && result.verdict.factIds.every(id => packet.evidence.some(e => e.id === id)));
+  assert.deepEqual(planCouncilRevision(packet, result, result.provider?.fingerprint), []);
+});
 
 test("the production public packet and financial remits are invariant to registry order, including when all filings require review", async t => {
   const facts = factsAt(cutoff);

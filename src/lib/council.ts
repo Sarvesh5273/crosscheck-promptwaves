@@ -561,7 +561,7 @@ type Request<T> = {
   stage: Stage; inputFrom?: Stage[]; instruction: string; context?: object; schema: Schema;
   readingIds: string[]; extraFactIds?: string[];
   decode: (value: unknown) => T;
-  pairRepair?: (measuredOnly?: boolean) => Request<T>;
+  pairRepair?: (mode?: "measured-readings" | "source-rendered") => Request<T>;
   synthesisRepair?: () => Request<T>;
   selectionOnly?: boolean;
   kind?: CouncilStageInfo["kind"];
@@ -660,11 +660,12 @@ function analystRequest(role: AnalystRole, evidence: Evidence): Request<CouncilF
       return finding(position, counter, answer.counter.assessment,
         publicText(answer.thesis, sources(evidence, thesis), undefined, citedTrends(evidence, thesis.factIds)), reason);
     },
-    pairRepair(measuredOnly = false) {
+    pairRepair(mode) {
       // Include changed evidence in remit, then comparable readings in the
       // normal role order. No measured sign or previously generated answer is
       // used to select a side. Every pair has a real, selectable falsifier.
       const changed = new Set(packet.changedEvidenceIds);
+      const measuredOnly = mode === "measured-readings";
       const ordered = measuredOnly ? selected.filter(r => packet.evidence.some(f =>
         r.factIds.includes(f.id) && f.category === "filing" && (f.trends?.length || f.growthComparison))) : unique([...primary, ...selected]);
       const compared = unique([...ordered.filter(r => r.factIds.some(id => changed.has(id))), ...ordered]).slice(0, measuredOnly ? 6 : 4);
@@ -677,7 +678,7 @@ function analystRequest(role: AnalystRole, evidence: Evidence): Request<CouncilF
         return [[key, { position: p, counter }] as const];
       })));
       const factIds = new Set(compared.flatMap(r => r.factIds));
-      const selectionOnly = packet.evidence.some(e => factIds.has(e.id) && (e.trends?.length || e.growthComparison));
+      const selectionOnly = mode === "source-rendered" || packet.evidence.some(e => factIds.has(e.id) && (e.trends?.length || e.growthComparison));
       const grounds: ComparisonGround[] = compared.length === 1 ? ["no-other-reading"] :
         ["competing-interpretation", "limits-the-inference", "does-not-refute"];
       return { stage: role, readingIds: compared.map(r => r.id),
@@ -705,38 +706,29 @@ function analystRequest(role: AnalystRole, evidence: Evidence): Request<CouncilF
     },
   };
   if (packet.compactWire) {
-    const measured = role === "market" && packet.quantitativeMode === "reported-comparisons";
     const grounds: ComparisonGround[] = selected.length === 1 ? ["no-other-reading"] :
       ["competing-interpretation", "limits-the-inference", "does-not-refute"];
     const allowedChecks = unique(selected.flatMap(r => r.conditionIds));
     // Independent fields keep a small model from having to construct an exact
     // reading|citation|falsifier string. Validate the JOIN after selection.
     return {
-      ...request, selectionOnly: measured,
+      ...request, selectionOnly: true,
       instruction: `${remit} Choose a lead reading and one of ITS condition IDs. Choose a different counter-reading if present. ` +
-        (measured ? "Choose how the counter bears on the lead. A qualification is not automatically disagreement." :
-          "Give a brief thesis on the lead and a brief reason about the counter's observed subject."),
-      schema: object({ role: choice([role]), lead: choice(ids), test: choice(allowedChecks), counter: choice(ids),
-        ...(measured ? { ground: choice(grounds) } : { thesis: prose, assessment: choice(selected.length === 1 ? ["no-contradiction"] : assessments), reason: prose }) }),
+        "Choose how the counter bears on the lead. A qualification is not automatically disagreement.",
+      schema: object({ role: choice([role]), lead: choice(ids), test: choice(allowedChecks), counter: choice(ids), ground: choice(grounds) }),
       decode(value) {
-        const base = z.object({ role: z.literal(role), lead: id, test: id, counter: id });
-        const fields = base.parse(value);
+        const fields = z.strictObject({ role: z.literal(role), lead: id, test: id, counter: id, ground: z.enum(grounds) }).parse(value);
         const position = positions.find(p => p.reading.id === fields.lead && p.conditionId === fields.test);
         const counter = selected.find(r => r.id === fields.counter);
         if (!position || !counter || (selected.length > 1 && counter.id === position.reading.id)) throw new Error("Invalid independent comparison");
-        if (measured) {
-          const { ground } = base.extend({ ground: z.enum(grounds) }).strict().parse(value);
-          const [assessment, explanation] = comparisonGrounds[ground];
-          return finding(position, counter, assessment, position.reading.statement, `${counter.statement} ${explanation}`, ground);
-        }
-        const text = base.extend({ thesis: shortText, assessment: z.enum(assessments), reason: shortText }).strict().parse(value);
-        return request.decode({ role, position: position.key, thesis: text.thesis, counter: { id: counter.id, assessment: text.assessment, reason: text.reason } });
+        const [assessment, explanation] = comparisonGrounds[fields.ground];
+        return finding(position, counter, assessment, position.reading.statement, `${counter.statement} ${explanation}`, fields.ground);
       },
     };
   }
   if (role === "market" && packet.quantitativeMode === "reported-comparisons" &&
       selected.filter(r => packet.evidence.some(f => r.factIds.includes(f.id) && f.category === "filing" && f.trends?.length)).length >= 2) {
-    return request.pairRepair!(true);
+    return request.pairRepair!("measured-readings");
   }
   return request;
 }
@@ -784,9 +776,11 @@ function rebuttalRequest(findings: CouncilFinding[], evidence: Evidence): Reques
         undefined, citedTrends(evidence, factIds)), relation: oneOf(reply.relation, relationsFor(explanation)), factIds };
     },
     synthesisRepair() {
-      const choices = ids.flatMap(id => relationsFor(readings.get(id)!).map(relation => ({ key: `${relation}|${id}`, id, relation })));
+      const choices = ids.flatMap(id => relationsFor(readings.get(id)!).map(relation => ({ id, relation })))
+        .map(({ id, relation }, i) => ({ key: evidence.packet.compactWire ? `reply${i + 1}` : `${relation}|${id}`, id, relation }));
       return { ...request, selectionOnly: true,
         instruction: `As ${analyst.role}, review ${target.role}'s actual thesis and select the best relation and grounded explanation reading. A challenge requires a competing conclusion.`,
+        ...(evidence.packet.compactWire && { context: { analyst: reviewFinding(analyst), target: reviewFinding(target), choices } }),
         schema: object({ role: choice(["rebuttal"]), response: choice(choices.map(c => c.key)) }),
         decode(value) {
           const reply = z.strictObject({ role: z.literal("rebuttal"), response: z.string().max(120) }).parse(value);
@@ -799,7 +793,7 @@ function rebuttalRequest(findings: CouncilFinding[], evidence: Evidence): Reques
         } };
     },
   };
-  return request;
+  return evidence.packet.compactWire ? request.synthesisRepair!() : request;
 }
 
 // The judge chooses one reason for each *particular* observation. Reasons express
@@ -1051,7 +1045,7 @@ function judgeRequest(findings: CouncilFinding[], rebuttal: CouncilRebuttal, evi
         leadId: verdict.leadId, supportedIds, dissentIds, reasonId: verdict.reasonId,
         factIds: citedFacts };
   }
-  return request;
+  return evidence.packet.compactWire ? request.synthesisRepair!() : request;
 }
 
 function amendmentRequest(previous: CouncilResult, evidence: Evidence, next: RevisionBasis, provider: CouncilProvider):
@@ -1269,10 +1263,13 @@ function prepare<T>(provider: CouncilProvider, evidence: Evidence, request: Requ
   const measured = evidence.packet.evidence.some(e => sourceIds.has(e.id) && (e.trends?.length || e.growthComparison || e.contextOnly));
   const rejected = lastIssue === "references" || lastIssue === "schema" || lastIssue === "truncated" || lastIssue?.startsWith("public-");
   const synthesis = attempt === 2 && measured && rejected && request.synthesisRepair;
-  const paired = attempt === 2 && (lastIssue === "references" || lastIssue === "public-direction" || lastIssue === "schema" ||
+  // Even a reported level without a measured trend can be mistaken for a
+  // different financial measure. Bind this retry to registered wording.
+  const compactRepair = evidence.packet.compactWire && rejected;
+  const paired = attempt === 2 && (compactRepair || lastIssue === "references" || lastIssue === "public-direction" || lastIssue === "schema" ||
     (measured && lastIssue?.startsWith("public-"))) && request.pairRepair;
   if (synthesis) request = synthesis();
-  else if (paired) request = paired();
+  else if (paired) request = paired(compactRepair ? "source-rendered" : undefined);
   const independent = roles.includes(request.stage as AnalystRole);
   const { packet } = evidence;
   const changedIds = packet.changedEvidenceIds ?? [];
@@ -1332,11 +1329,13 @@ function prepare<T>(provider: CouncilProvider, evidence: Evidence, request: Requ
     for (const id of ids.filter(s => s.length >= 14).sort()) aliases.set(id, `@${aliases.size + 1}`);
   }
   const reverse = new Map([...aliases].map(([id, alias]) => [alias, id]));
-  const inputText = repair && !amendment ? JSON.stringify(input, qualitativeRepair) : fullInput;
+  const inputText = repair && !amendment && !(packet.compactWire && request.selectionOnly) ? JSON.stringify(input, qualitativeRepair) : fullInput;
   const schema = wireSchema(request.schema, provider.kind);
+  const maxCompletion = amendment ? Math.min(900, 360 + 90 * changed.length) :
+    packet.compactWire && request.selectionOnly ? Math.min(900, 420 + issuerCount * 26 + changed.length * 32) : 900;
   const body = {
     model: provider.models[request.stage], stream: false, temperature: 0,
-    ...(provider.kind === "groq" ? { max_completion_tokens: amendment ? Math.min(900, 360 + 90 * changed.length) : 900, reasoning_effort: "low", include_reasoning: false }
+    ...(provider.kind === "groq" ? { max_completion_tokens: maxCompletion, reasoning_effort: "low", include_reasoning: false }
       : { max_tokens: 384 + issuerCount * 28 }),
     ...(provider.noThinking && { reasoning_effort: "none" }),
     messages: [
@@ -1344,7 +1343,8 @@ function prepare<T>(provider: CouncilProvider, evidence: Evidence, request: Requ
         (request.selectionOnly ? "Return only the registered selections required by the schema." :
           "Write a complete sentence explaining why each cited comparison matters, without figures or number words. Distinguish growth rates from levels. No predictions, causal claims, names, IDs, advice or private reasoning.") +
         (independent && changed.length ? " Weigh changed evidence in your remit. No change and agreement are valid." : "") +
-        (attempt === 2 && !request.selectionOnly ? ` Repair: ${lastIssue && repairs[lastIssue] || "Use short grounded conclusions, verify all selections and follow the JSON schema."}` : "") },
+        (attempt === 2 && !request.selectionOnly ? ` Repair: ${lastIssue && repairs[lastIssue] || "Use short grounded conclusions, verify all selections and follow the JSON schema."}` :
+          attempt === 2 && lastIssue && packet.compactWire ? " The prior response was invalid. Copy an exact allowed selection for each required field; include no prose." : "") },
       { role: "user", content: aliases.size ? JSON.stringify(translateRefs(JSON.parse(inputText), aliases)) : inputText },
     ],
     response_format: { type: "json_schema", json_schema: { name: request.stage, strict: true,
@@ -1508,32 +1508,13 @@ export async function runCouncil(packet: ResearchPacket, previous?: CouncilResul
   if (expectedFingerprint !== undefined && expectedFingerprint !== providerPlan.fingerprint) return finish("unavailable", "invalid-config");
 
   let retriesLeft = 3;
-  // The free plan meters TPM per model, not per role. Serialize dispatches
-  // sharing a model (the roles still see independent contexts), including
-  // repairs, and use the preceding response's observed remaining capacity.
+  // Roles sharing one Groq model still see independent contexts. Send their
+  // requests in order and let Groq decide capacity for each actual request.
   const lanes = new Map<string, Promise<unknown>>();
-  const quotas = new Map<string, { limit: number; left: number; at: number }>();
   function dispatch<T>(request: Request<T>, prepared: ReturnType<typeof prepare<T>>, attempt: 1 | 2) {
     if (!evidence.packet.compactWire || configured.kind !== "groq") return invoke(configured, request, prepared, attempt, permit);
     const model = configured.models[request.stage];
-    const next = (lanes.get(model) ?? Promise.resolve()).then(async () => {
-      const quota = quotas.get(model);
-      if (quota) {
-        const available = quota.left + (performance.now() - quota.at) * quota.limit / 60_000;
-        // Scheduling estimate only. The Redis permit continues to reserve
-        // against the full context at every dispatch, not this estimate.
-        const desired = Math.min(quota.limit, Math.ceil(prepared.requestBytes / 2.5) + 900);
-        const wait = Math.ceil((desired - available) * 60_000 / quota.limit);
-        if (wait > 0) await new Promise(resolve => setTimeout(resolve, Math.min(wait + 200, 60_200)));
-      }
-      const response = await invoke(configured, request, prepared, attempt, permit);
-      const h = response.receipt.rateLimits;
-      const limit = Number(h["x-ratelimit-limit-tokens"]), left = Number(h["x-ratelimit-remaining-tokens"]);
-      if (Number.isSafeInteger(limit) && limit > 0 && Number.isSafeInteger(left) && left >= 0 && left <= limit) {
-        quotas.set(model, { limit, left, at: performance.now() });
-      }
-      return response;
-    });
+    const next = (lanes.get(model) ?? Promise.resolve()).then(() => invoke(configured, request, prepared, attempt, permit));
     lanes.set(model, next);
     return next;
   }
@@ -1569,7 +1550,7 @@ export async function runCouncil(packet: ResearchPacket, previous?: CouncilResul
       repairIssue = response.receipt.outputIssue;
       const repair = prepare(providerPlan, evidence, request, 2, repairIssue, inputHash);
       if (!fitsBudget(request.stage, repair.requestBytes)) return null;
-      if (configured.kind === "groq" && response.receipt.status === "invalid-output") {
+      if (!evidence.packet.compactWire && configured.kind === "groq" && response.receipt.status === "invalid-output") {
         // A schema-valid HTTP response rejected by our evidence validator
         // already consumed TPM. Before its one repair, use the actual reported
         // token count and remaining quota, rather than waiting for another 429.
