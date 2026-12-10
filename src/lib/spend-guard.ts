@@ -27,8 +27,11 @@ const leaseMs = 900_000;
 const ledgerKey = "crosscheck:{hosted-councils}:v1";
 const count = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
 
+const allowedGroqModel = (model: string): model is keyof typeof groqPricing.models =>
+  model === "openai/gpt-oss-20b" || model === "openai/gpt-oss-120b";
+
 function upperMicros(model: string, input: number, output: number) {
-  if (model !== "openai/gpt-oss-20b" && model !== "openai/gpt-oss-120b") return deny("run-limit");
+  if (!allowedGroqModel(model)) return deny("run-limit");
   const price = groqPricing.models[model];
   // Cents per million tokens -> integer micro-USD, rounding each attempt UP.
   const cents = (rate: number) => {
@@ -188,6 +191,7 @@ let privateActive = 0; // Deliberately per worker. Never consulted for distribut
  * and request timeout that fetch uses. Receipts must be from this execution. */
 export async function withHostedBudget<T extends Outcome = CouncilResult>(
   plan: Plan, work: (permit: CouncilPermit) => Promise<T>, freshStages: readonly Stage[] = stages,
+  billing: "metered" | "free" = "metered",
 ): Promise<T> {
   // Restrict data visibility and paid dispatch independently. Declaring a
   // protected deployment private is not permission to dispense with a fleet cap.
@@ -198,13 +202,19 @@ export async function withHostedBudget<T extends Outcome = CouncilResult>(
   if (fresh.size && (kind === "hosted" || (kind === "loopback" && required))) return deny("run-limit");
   const models = plan && { ...plan.models };
   const bounded = kind === "groq" && fresh.size > 0;
-  const amount = bounded && models ? reservation(models, fresh) : 0;
-  const store = bounded ? fleetStore(required) : null;
+  if (billing === "free" && (kind !== "groq" || [...fresh].some(stage => !models || !allowedGroqModel(models[stage])))) {
+    return deny("run-limit");
+  }
+  // The operator must explicitly select a Groq project on the Free plan.
+  // Groq owns its quota; retain the provider, request and retry guards below.
+  const metered = bounded && billing === "metered";
+  const amount = metered && models ? reservation(models, fresh) : 0;
+  const store = metered ? fleetStore(required) : null;
   const id = randomUUID();
   const started = performance.now();
   const wallStarted = Date.now();
   if (store) await store("reserve", id, amount);
-  else if (bounded) {
+  else if (metered) {
     if (privateActive >= 2) return deny("concurrency");
     privateActive++;
   }
@@ -239,7 +249,7 @@ export async function withHostedBudget<T extends Outcome = CouncilResult>(
       if (outcome || dispatched.size === 0) {
         await store("settle", id, outcome ? retainedMicros(outcome.attempts, dispatched, amount) : 0);
       }
-    } else if (bounded) {
+    } else if (metered) {
       if (outcome || dispatched.size === 0) privateActive--;
       else setTimeout(() => { privateActive--; }, maxAttemptMs).unref();
     }

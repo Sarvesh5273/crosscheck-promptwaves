@@ -155,7 +155,7 @@ function view(state: State, key: Buffer) {
   return { ...visible, activeIds: admitted(state).map(f => f.id), ...conclusions(state), token: signPayload(domain, state, key) };
 }
 
-export async function openPublicDesk(mode: DeskMode, browser: string, key: Buffer, now = new Date(), trustedVisitor?: string) {
+export async function openPublicDesk(mode: DeskMode, browser: string, key: Buffer, now = new Date()) {
   const openedAt = now.toISOString(), cutoff = mode === "current" ? openedAt : replayCutoff[mode];
   if (cutoff > openedAt) throw new PublicDeskError(400, "This replay cutoff is not yet available.");
   const facts = sourceFacts(cutoff);
@@ -163,7 +163,7 @@ export async function openPublicDesk(mode: DeskMode, browser: string, key: Buffe
   const receiptId = digest([domain, sessionId, openedAt, cutoff, acceptedIds, facts.map(f => [f.id, f.digest])]);
   // Admit the visitor before any issuance write. The signed envelope binds the
   // exact first-issued studies as well as the snapshot's public evidence.
-  await initializePublicSession(sessionId, receiptId, trustedVisitor, key);
+  await initializePublicSession(sessionId, receiptId);
   const state: State = {
     sessionId, owner: digest(browser), expires: now.getTime() + 6 * 3600_000, revision: 0,
     openedAt, cutoff, mode, facts, acceptedIds, history: [], unverifiedMentions: {}, forecasts: await captureForecasts(cutoff, mode, key),
@@ -191,16 +191,45 @@ function readState(token: string, browser: string, key: Buffer, now: Date) {
   return state;
 }
 
+function councilOutcome(result: CouncilResult) {
+  if (result.verdict) return "The judge's cited conclusion is available.";
+  if (result.inputLimit) return "The judge's evidence packet exceeded the supported request size. No final verdict was issued.";
+  const latest = new Map(result.attempts.map(attempt => [attempt.stage, attempt]));
+  const failures = [...latest.values()].filter(attempt => attempt.status !== "ok");
+  const throttled = failures.filter(attempt => attempt.httpStatus === 429);
+  const denied = failures.filter(attempt => attempt.httpStatus === 401 || attempt.httpStatus === 403);
+  const invalid = failures.filter(attempt => attempt.httpStatus !== 429 && attempt.status === "invalid-output");
+  const timedOut = failures.filter(attempt => attempt.status === "timeout");
+  const unavailable = failures.filter(attempt => attempt.status === "network-error" ||
+    attempt.status === "provider-error" && attempt.httpStatus !== 429 && attempt.httpStatus !== 401 && attempt.httpStatus !== 403);
+  const stages = (rows: typeof failures) => rows.map(attempt => attempt.stage).join(", ");
+  const httpCodes = [...new Set(unavailable.flatMap(attempt => attempt.httpStatus === null ? [] : [attempt.httpStatus]))];
+  const retryAfter = Math.ceil(Math.max(0, ...throttled.map(attempt => Number(attempt.rateLimits["retry-after"]) || 0)));
+  return [
+    throttled.length ? `Groq returned HTTP 429 for ${stages(throttled)}. ${retryAfter > 0 ? `Groq asked to retry after ${retryAfter} seconds.` : "Try again when Groq capacity is available."}` : "",
+    denied.length ? `Groq denied access for ${stages(denied)} (HTTP ${[...new Set(denied.map(attempt => attempt.httpStatus))].join(", ")}).` : "",
+    invalid.length ? `The response for ${stages(invalid)} did not pass the evidence or output checks.` : "",
+    timedOut.length ? `Groq did not respond in time for ${stages(timedOut)}.` : "",
+    unavailable.length ? `Could not complete the Groq request for ${stages(unavailable)}${httpCodes.length ? ` (HTTP ${httpCodes.join(", ")})` : ""}.` : "",
+    result.issue === "invalid-packet" ? "The desk evidence could not be prepared for review." : "",
+    !result.attempts.length && result.status === "unavailable" ? "No eligible Groq configuration was available. No model call was made." : "",
+    "No new final verdict was issued.",
+  ].filter(Boolean).join(" ");
+}
+
 async function reviewCouncil(state: State): Promise<Council> {
   const old = state.council;
   const unavailable = (message: string): Council => ({ ...old, status: old.result ? "previous" : "unavailable", message });
-  if (process.env.CROSSCHECK_PUBLIC_INFERENCE !== "enabled" || !process.env.GROQ_API_KEY?.trim()) {
-    return unavailable("Inference unavailable: the operator has not enabled a funded public provider. No model call was made.");
+  const inference = process.env.CROSSCHECK_PUBLIC_INFERENCE;
+  if (inference !== "enabled" && inference !== "free") {
+    return unavailable("Public Council is disabled. No model call was made.");
   }
-  // Even on localhost the public dispatcher requires the shared authorization ledger.
-  const redis = redisRestCredentials();
-  if (!redis.token || !redis.address) {
-    return unavailable("Inference unavailable: shared spend authorization is not configured. No model call was made.");
+  if (!process.env.GROQ_API_KEY?.trim()) {
+    return unavailable("The public Groq key is not configured. No model call was made.");
+  }
+  if (inference === "enabled") {
+    const redis = redisRestCredentials();
+    if (!redis.token || !redis.address) return unavailable("The shared spend ledger is not configured. No model call was made.");
   }
   const plan = await councilProviderPlan();
   if (plan?.kind !== "groq") return unavailable("No eligible public Groq provider was found. No model call was made.");
@@ -218,13 +247,14 @@ async function reviewCouncil(state: State): Promise<Council> {
   const packet = prepareCouncilRevision(next, prior ? old.packet : undefined);
   try {
     const fresh = planCouncilRevision(packet, prior, plan.fingerprint);
-    const result = await withHostedBudget(plan, permit => runCouncil(packet, prior, undefined, permit, undefined, plan.fingerprint), fresh);
+    const result = await withHostedBudget(plan, permit => runCouncil(packet, prior, undefined, permit, undefined, plan.fingerprint),
+      fresh, inference === "free" ? "free" : "metered");
     const roles = result.stageReceipts ?? [];
     const previousVerdict = old.result?.verdict && old.evidenceKey ?
       { evidenceKey: old.evidenceKey, rationale: old.result.verdict.rationale, factIds: old.result.verdict.factIds } : old.previousVerdict;
     return { status: result.status, result, packet, evidenceKey, ...(previousVerdict && { previousVerdict }), message: `${result.attempts.length} provider attempts; ` +
       `${roles.filter(r => r.mode === "inferred").length} validated fresh stages, ${roles.filter(r => r.mode === "reused").length} reused. ` +
-      (result.verdict ? "The judge's cited conclusion is available." : "No complete new judgment is available.") };
+      councilOutcome(result) };
   } catch (err) {
     if (err instanceof HostedBudgetError) return unavailable(`Hosted council authorization unavailable (${err.reason}). Prior evidence is preserved.`);
     throw err;

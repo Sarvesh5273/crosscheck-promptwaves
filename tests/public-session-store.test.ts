@@ -25,7 +25,7 @@ const status = (code: number) => (e: unknown) => e instanceof PublicSessionError
 const forbidden = async () => assert.fail("must not call the source or provider");
 const create = async () => {
   const id = randomUUID();
-  await start(id, "root", randomUUID());
+  await start(id, "root");
   return id;
 };
 
@@ -45,7 +45,7 @@ async function checkCAS() {
   try {
     await assert.rejects(mutate(id, "root", "other", "shock", forbidden), status(409));
     await assert.rejects(mutate(id, "root", "same", "advance", forbidden), status(409));
-    await assert.rejects(start(id, "other", randomUUID()), status(409));
+    await assert.rejects(start(id, "other"), status(409));
   } finally { release.resolve(); }
   const [result, duplicate] = await Promise.all([first, follower]);
   assert.deepEqual(duplicate, result);
@@ -86,8 +86,10 @@ test("missing, partial and broken fleet configuration cannot enable a production
   process.env.UPSTASH_REDIS_REST_URL = "http://example.invalid";
   await assert.rejects(start(randomUUID(), "root"), status(503));
   process.env.UPSTASH_REDIS_REST_URL = "http://localhost:0";
-  t.mock.method(globalThis, "fetch", async () => Response.json({ error: "unknown" }));
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ error: "unknown" }));
   await assert.rejects(start(randomUUID(), "root"), status(503));
+  fetch.mock.mockImplementation(async () => new Response(null, { status: 429 }));
+  await assert.rejects(start(randomUUID(), "root"), error => status(429)(error) && /session store returned HTTP 429/.test(String(error)));
 });
 
 test("development forecast issuance survives process restarts and never overwrites the first signed candidate", async t => {
@@ -212,7 +214,7 @@ test("real Redis executes the production Lua across workers, lost replies and ex
     await command("ZREM", `${prefix}:active`, await command("HGET", runKey(id), "owner"));
   });
 
-  await t.test("a crashed process cannot be replaced; releasing its global slot cannot resurrect its parent", async () => {
+  await t.test("a crashed process cannot be replaced or resurrect its parent", async () => {
     const id = await create();
     const url = new URL("../src/lib/public-session-store.ts", import.meta.url).href;
     const worker = spawn(process.execPath, ["--input-type=module", "-e", `
@@ -237,7 +239,7 @@ test("real Redis executes the production Lua across workers, lost replies and ex
     assert.equal(await command("EXISTS", runKey(id)), 0);
   });
 
-  await t.test("source/provider work is bounded fleet-wide independently of browser, worker and action kind", async () => {
+  await t.test("an admitted session can work while other desks have active operations", async () => {
     const ids = await Promise.all(Array.from({ length: 6 }, create));
     const release = Promise.withResolvers<void>(), admitted = Promise.withResolvers<void>();
     let running = 0;
@@ -248,44 +250,35 @@ test("real Redis executes the production Lua across workers, lost replies and ex
     }));
     try {
       await Promise.race([admitted.promise, pause(5000, undefined, { ref: false }).then(() => assert.fail("slots not acquired"))]);
-      await assert.rejects(mutate(ids[4], "root", "x", "advance", forbidden), status(429));
-      await assert.rejects(mutate(ids[5], "root", "x", "council", forbidden), status(429));
+      assert.deepEqual(await mutate(ids[4], "root", "x", "advance", async () => ({ receiptId: "advanced" })), { receiptId: "advanced" });
+      assert.deepEqual(await mutate(ids[5], "root", "x", "council", async () => ({ receiptId: "reviewed" })), { receiptId: "reviewed" });
     } finally { release.resolve(); await Promise.all(winners); }
-    assert.deepEqual(await mutate(ids[5], "root", "x", "council", async () => ({ receiptId: "ok" })), { receiptId: "ok" });
   });
 
-  await t.test("session quotas and fixed TTL survive key churn and cannot be refreshed by reuse", async () => {
+  await t.test("the replay cache rolls forward without refusing new reviews or refreshing TTL", async () => {
     const id = await create();
     const key = runKey(id);
     await command("PEXPIRE", key, "60000");
     let parent = "root";
-    for (let i = 1; i <= 3; i++) {
+    for (let i = 1; i <= 58; i++) {
       const receiptId = `step-${i}`;
-      await mutate(id, parent, `ask-${i}`, "council", async () => ({ receiptId }));
+      await mutate(id, parent, `ask-${i}`, "council", async () => ({ receiptId, detail: "x".repeat(40_000) }));
       parent = receiptId;
     }
-    await assert.rejects(mutate(id, parent, randomUUID(), "council", forbidden), status(429));
-    assert.deepEqual(await mutate(id, "root", "ask-1", "council", forbidden), { receiptId: "step-1" });
-    await mutate(id, parent, "verify", "shock", async () => ({ receiptId: "checked" }));
+    await assert.rejects(mutate(id, "root", "ask-1", "council", forbidden), status(409));
+    assert.equal((await mutate<{receiptId: string}>(id, "step-57", "ask-58", "council", forbidden)).receiptId, "step-58");
+    assert.equal(await command("HGET", key, "tip"), "step-58");
+    assert.ok(Number(await command("HGET", key, "bytes")) <= 2 * 1024 * 1024);
     const ttl = await command("PTTL", key);
     assert.ok(ttl > 0 && ttl <= 60_000);
-    await command("HSET", key, "ops", "24");
-    await assert.rejects(mutate(id, "checked", "verify", "shock", forbidden), status(429));
-    await command("HSET", key, "ops", "0", "bytes", String(2 * 1024 * 1024));
-    await assert.rejects(mutate(id, "checked", "verify", "shock", forbidden), status(429));
   });
 
-  await t.test("creation limits are independent of session IDs and cookies", async () => {
-    const anon = await Promise.allSettled(Array.from({ length: 12 }, () => start(randomUUID(), "root")));
-    assert.equal(anon.filter(r => r.status === "fulfilled").length, 6);
-    assert.ok(anon.every(r => r.status === "fulfilled" || status(429)(r.reason)));
-    // Distinct trusted ingress identities can get past the anonymous group,
-    // but even an endless stream of fresh identities hits one global quota.
-    const already = Number(await command("GET", `${prefix}:starts`));
-    const more = await Promise.allSettled(Array.from({ length: 25 }, create));
-    assert.equal(more.filter(r => r.status === "fulfilled").length, 24 - already);
-    assert.ok(more.every(r => r.status === "fulfilled" || status(429)(r.reason)));
-    assert.equal(await command("GET", `${prefix}:starts`), "24");
+  await t.test("new desks ignore legacy hourly counters", async () => {
+    await command("SET", `${prefix}:starts`, "120", "PX", "3600000");
+    await command("SET", `${prefix}:visitor:anonymous`, "20", "PX", "3600000");
+    const ids = await Promise.all(Array.from({ length: 25 }, create));
+    assert.equal(new Set(ids).size, 25);
+    assert.equal(await command("GET", `${prefix}:starts`), "120");
   });
   assert.equal(await command("GET", ledgerKey), "existing spend ledger");
   assert.equal(await command("PTTL", ledgerKey), -1);

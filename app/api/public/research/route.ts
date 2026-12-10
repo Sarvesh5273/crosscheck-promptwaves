@@ -1,5 +1,4 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { isIP } from "node:net";
 import { z } from "zod";
 import { MAX_PAYLOAD_BYTES, ReceiptLimitError } from "../../../../src/lib/signed-payload.ts";
 import { openPublicDesk, publicSigningKey, revisePublicDesk, PublicDeskError } from "../../../../src/lib/public-research.ts";
@@ -45,9 +44,7 @@ export async function GET(req: Request) {
     const key = publicSigningKey();
     const existing = browserId(req, key);
     const browser = existing ?? randomBytes(32).toString("hex");
-    const edgeClient = process.env.VERCEL === "1" ? req.headers.get("x-vercel-forwarded-for")?.trim() : undefined;
-    const visitor = edgeClient && isIP(edgeClient) ? `edge:${edgeClient}` : `browser:${browser}`;
-    const desk = await openPublicDesk(mode.data, browser, key, new Date(), visitor);
+    const desk = await openPublicDesk(mode.data, browser, key);
     const secure = url.protocol === "https:" || !!process.env.VERCEL;
     return json(desk, 200, existing ? undefined :
       `${cookieName}=${browser}.${proof(browser, key)}; Path=/api/public/research; HttpOnly; SameSite=Strict; Max-Age=21600${secure ? "; Secure" : ""}`);

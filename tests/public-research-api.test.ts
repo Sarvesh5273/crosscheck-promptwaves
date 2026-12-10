@@ -6,7 +6,8 @@ import { GET, POST } from "../app/api/public/research/route.ts";
 const origin = "http://127.0.0.1:3000";
 const url = `${origin}/api/public/research`;
 function offline(t: TestContext) {
-  const names = ["NODE_ENV", "CROSSCHECK_PUBLIC_RECEIPT_KEY", "CROSSCHECK_PUBLIC_INFERENCE", "UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN"];
+  const names = ["NODE_ENV", "CROSSCHECK_PUBLIC_RECEIPT_KEY", "CROSSCHECK_PUBLIC_INFERENCE", "CROSSCHECK_MODEL_PROVIDER",
+    "GROQ_API_KEY", "UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN", "KV_REST_API_URL", "KV_REST_API_TOKEN"];
   const previous = Object.fromEntries(names.map(k => [k, process.env[k]]));
   for (const n of names) delete process.env[n];
   Object.assign(process.env, { NODE_ENV: "test" });
@@ -68,14 +69,60 @@ test("visitor inputs cannot supply trusted state or cross sessions, origins or r
   assert.equal(proxied.status, 200);
 });
 
-test("independent browsers have independent start quotas; opening new views cannot mint unlimited sessions for the same signed browser", async t => {
+test("a signed browser can open a new desk after the previous hourly cap", async t => {
   offline(t);
   const visitor = await start();
-  for (let i = 1; i < 6; i++) {
+  for (let i = 1; i <= 21; i++) {
     assert.equal((await GET(new Request(`${url}?mode=october`, { headers: { cookie: visitor.cookie } }))).status, 200);
   }
-  assert.equal((await GET(new Request(`${url}?mode=october`, { headers: { cookie: visitor.cookie } }))).status, 429);
   assert.ok((await start()).data.receiptId);
+});
+
+test("a free Council shows the provider's real 429 and resumes once the provider accepts requests", async t => {
+  const fetch = offline(t);
+  Object.assign(process.env, { CROSSCHECK_PUBLIC_INFERENCE: "free", GROQ_API_KEY: "fixture-free-provider",
+    CROSSCHECK_MODEL_PROVIDER: "groq" });
+  let throttled = true;
+  const stages: string[] = [];
+  fetch.mock.mockImplementation(async (target: string | URL | Request, init?: RequestInit) => {
+    assert.ok(target instanceof URL);
+    assert.equal(target.host, "api.groq.com");
+    const wire = JSON.parse(String(init?.body));
+    const { name: role, schema: { properties } } = wire.response_format.json_schema;
+    const { packet, context } = JSON.parse(wire.messages[1].content);
+    stages.push(role);
+    if (role === "sceptic" && throttled) return new Response(null, { status: 429, headers: { "retry-after": "70" } });
+    let answer;
+    if (role === "rebuttal") {
+      answer = { role, response: context.choices[0].key };
+    } else if (role === "judge") {
+      answer = { role, decision: properties.decision.enum[0], basisUse: "limits", critique: "none",
+        ...(properties.issuer && { issuer: Object.fromEntries(Object.entries(properties.issuer.properties)
+          .map(([key, value]) => [key, (value as { enum: string[] }).enum[0]])) }) };
+    } else {
+      const lead = properties.lead.enum[0];
+      const testId = packet.interpretations?.find((row: { id: string }) => row.id === lead)?.conditionIds[0] ??
+        Object.keys(packet.evidence.find((row: { id: string }) => row.id === lead).tests)[0];
+      answer = { role, lead, test: testId, counter: properties.counter.enum.find((id: string) => id !== lead), ground: "limits-the-inference" };
+    }
+    return Response.json({ model: wire.model, choices: [{ finish_reason: "stop", message: { content: JSON.stringify(answer) } }] });
+  });
+  const { data, cookie } = await start();
+  const limited = await post(cookie, { op: "council", token: data.token });
+  assert.equal(limited.status, 200);
+  const first = await limited.json();
+  assert.equal(first.council.status, "partial");
+  assert.match(first.council.message, /Groq returned HTTP 429 for sceptic.*70 seconds/);
+  assert.deepEqual(stages.toSorted(), ["fundamental", "market", "sceptic"]);
+  throttled = false;
+  stages.length = 0;
+  const resumed = await post(cookie, { op: "council", token: first.token });
+  const second = await resumed.json();
+  assert.equal(resumed.status, 200, second.error);
+  assert.equal(second.council.status, "complete", second.council.message);
+  assert.doesNotMatch(second.council.message, /429|rate limit/);
+  assert.deepEqual(stages, ["sceptic", "rebuttal", "judge"]);
+  assert.equal(second.council.result.verdict.factIds.length > 0, true);
 });
 
 test("false and hypothetical submissions preserve accepted inputs; disabled inference does not produce an analyst", async t => {

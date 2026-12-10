@@ -6,16 +6,13 @@ export function CouncilReview({ desk, busy, run, inspect }: { desk: Desk; busy: 
   const sources = (ids?: string[]) => desk.facts.filter(f => ids?.includes(f.id));
   const previous = /previous|stale|prior/i.test(status);
   const attempts = result?.attempts ?? [];
-  const providerLimited = !previous && status !== "complete" && !result?.verdict && attempts.some((a, i) =>
-    a.httpStatus === 429 && !attempts.slice(i + 1).some(later => later.stage === a.stage));
   return <>
     <section className="pw-panel pw-council-status" aria-labelledby="pw-review-title"><div aria-live="polite" aria-atomic="true">
-      <p className="pw-kicker">Review status</p><h2 id="pw-review-title">{providerLimited ? "Model rate limit reached" : status.replace(/[-_]/g, " ")}</h2>
-      {providerLimited && <p>{result?.findings.length ?? 0} of 3 analyst findings validated. No final verdict was issued.
-        {" "}Stay in this desk and try again later. You can <a href="#market-shock">check a claim</a> or <a href="#evidence">inspect its sources</a> now.</p>}
+      <p className="pw-kicker">Review status</p><h2 id="pw-review-title">{status.replace(/[-_]/g, " ")}</h2>
       <p>{message}</p></div>
       <button className="pw-primary" type="button" onClick={run} disabled={busy}>{busy ? "Running council…" : status === "partial" ? "Resume Council" : "Run Council"} <span aria-hidden="true">→</span></button>
       {status === "not-run" && <p className="pw-footnote">Live analysis uses shared model capacity. Checking a claim and reading its sources do not use a model call.</p>}
+      {status === "partial" && <p className="pw-footnote">Resume in this desk to reuse validated stages. You can still <a href="/check">check a claim independently</a>.</p>}
     </section>
     <section className="pw-panel" aria-labelledby="pw-findings-title">
       <p className="pw-kicker">Analysts / Rebuttal / Judge</p>

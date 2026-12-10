@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { redisRestCredentials } from "./redis-config.ts";
 import { constants } from "node:fs";
 import { link, mkdir, open, unlink } from "node:fs/promises";
@@ -6,11 +6,8 @@ import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 
 type Kind = "shock" | "advance" | "council";
-const hour = 3_600_000;
-const sessionMs = 6 * hour;
+const sessionMs = 6 * 3_600_000;
 const leaseMs = 15 * 60_000;
-const fleetStarts = 24, visitorStarts = 6, slots = 4;
-const operations = 24, councils = 3;
 const resultBytes = 512 * 1024, sessionBytes = 2 * 1024 * 1024;
 const prefix = "crosscheck:{public-sessions}:v1";
 
@@ -20,8 +17,7 @@ const errors = {
   pending: [425, "This operation is still running. Retry the identical request."],
   uncertain: [409, "The operation did not confirm its outcome. Start a new run to continue."],
   expired: [410, "The public session expired or does not exist. Start a new run."],
-  limited: [429, "Public session admission limit reached."],
-  busy: [429, "All public operation slots are in use."],
+  "storage-rate": [429, "The session store returned HTTP 429. Retry when storage capacity is available."],
   result: [500, "Work must return a bounded JSON response with a new receipt ID."],
   storage: [503, "Public session storage is unavailable."],
   configuration: [503, "Public session storage is not configured."],
@@ -49,19 +45,8 @@ const identifier = (value: unknown, max = 256): value is string =>
 const script = `
 local session, active = KEYS[1], KEYS[2]
 local action, parent, op, owner = ARGV[1], ARGV[2], ARGV[3], ARGV[4]
-local function rate(key, maximum)
-  local n = redis.call('GET', key)
-  if not n then return true end
-  return redis.call('PTTL', key) > 0 and tonumber(n) < maximum
-end
-local function charge(key)
-  if redis.call('INCR', key) == 1 then redis.call('PEXPIRE', key, ${hour}) end
-end
 if action == 'init' then
   if redis.call('EXISTS', session) == 1 then return {'conflict'} end
-  if not rate(KEYS[3], ${fleetStarts}) or not rate(KEYS[4], ${visitorStarts}) then return {'limited'} end
-  charge(KEYS[3])
-  charge(KEYS[4])
   redis.call('HSET', session, 'tip', parent, 'seen:'..parent, 1, 'ops', 0,
     'councils', 0, 'bytes', 0, 'pending', '', 'owner', '')
   redis.call('PEXPIRE', session, ${sessionMs})
@@ -84,16 +69,13 @@ if action == 'claim' then
     return {'conflict'}
   end
   if tip ~= parent then return {'conflict'} end
-  local n, c, b = unpack(redis.call('HMGET', session, 'ops', 'councils', 'bytes'))
   local cost = ARGV[5] == 'council' and 1 or 0
-  if tonumber(n) >= ${operations} or tonumber(c) + cost > ${councils}
-    or tonumber(b) + ${resultBytes} > ${sessionBytes} then return {'limited'} end
   redis.call('ZREMRANGEBYSCORE', active, '-inf', now)
-  if redis.call('ZCARD', active) >= ${slots} then return {'busy'} end
   redis.call('ZADD', active, now + ${leaseMs}, owner)
   redis.call('PEXPIRE', active, ${leaseMs})
-  redis.call('HSET', session, 'ops', tonumber(n)+1, 'councils', tonumber(c)+cost,
-    'pending', op, 'owner', owner)
+  redis.call('HINCRBY', session, 'ops', 1)
+  redis.call('HINCRBY', session, 'councils', cost)
+  redis.call('HSET', session, 'pending', op, 'owner', owner)
   return {'ok'}
 end
 if tip ~= parent or pending ~= op or fence ~= owner or not live() then return {'uncertain'} end
@@ -102,10 +84,40 @@ if action == 'fail' then
 elseif action == 'commit' then
   local child, body = ARGV[5], ARGV[6]
   if redis.call('HEXISTS', session, 'seen:'..child) == 1 then return {'result'} end
+  if string.len(body) > ${resultBytes} then return {'result'} end
   local bytes = tonumber(redis.call('HGET', session, 'bytes')) + string.len(body)
-  if string.len(body) > ${resultBytes} or bytes > ${sessionBytes} then return {'result'} end
-  redis.call('HSET', session, 'tip', child, 'seen:'..child, 1, 'result:'..op, body,
-    'bytes', bytes, 'pending', '', 'owner', '')
+  local previousOrder = redis.call('HGET', session, 'result-order')
+  local order = previousOrder and cjson.decode(previousOrder) or {}
+  if not previousOrder and bytes > string.len(body) then
+    -- Older sessions tracked bytes but not the order of the response bodies.
+    for _, field in ipairs(redis.call('HKEYS', session)) do
+      if string.sub(field, 1, 7) == 'result:' then table.insert(order, field) end
+    end
+  end
+  local remove, removed = {}, {}
+  local function expire(field)
+    if removed[field] then return end
+    local size = redis.call('HSTRLEN', session, field)
+    if size > 0 then
+      bytes = bytes - size
+      removed[field] = true
+      table.insert(remove, field)
+    end
+  end
+  while bytes > ${sessionBytes} and #order > 0 do expire(table.remove(order, 1)) end
+  if bytes > ${sessionBytes} then
+    -- A still-live worker from an older deployment may have added a result.
+    for _, field in ipairs(redis.call('HKEYS', session)) do
+      if string.sub(field, 1, 7) == 'result:' then expire(field) end
+      if bytes <= ${sessionBytes} then break end
+    end
+  end
+  if bytes > ${sessionBytes} then return {'storage'} end
+  for _, field in ipairs(remove) do redis.call('HDEL', session, field) end
+  local field = 'result:'..op
+  table.insert(order, field)
+  redis.call('HSET', session, 'tip', child, 'seen:'..child, 1, field, body,
+    'bytes', bytes, 'result-order', cjson.encode(order), 'pending', '', 'owner', '')
 else return {'storage'} end
 redis.call('ZREM', active, owner)
 return {'ok'}
@@ -116,32 +128,22 @@ type Command = (session: string, action: "init" | "claim" | "fail" | "commit",
 
 type LocalSession = {
   expires: number; tip: string; seen: Set<string>; results: Map<string, string>;
-  ops: number; councils: number; bytes: number; pending: string; owner: string;
+  bytes: number; pending: string; owner: string;
 };
 const localSessions = new Map<string, LocalSession>();
-const localStarts = new Map<string, { n: number; expires: number }>();
 const localActive = new Map<string, number>();
 
 // Test/development only. No awaits between inspecting and mutating the maps.
-// Admission counters bound map cardinalities; never evict a live run to admit another.
 const local: Command = async (id, action, parent, op, owner, value = "", body = "") => {
   const now = Date.now();
   for (const [key, s] of localSessions) if (s.expires <= now) localSessions.delete(key);
-  for (const [key, s] of localStarts) if (s.expires <= now) localStarts.delete(key);
   for (const [key, expiry] of localActive) if (expiry <= now) localActive.delete(key);
   const s = localSessions.get(id);
   if (action === "init") {
     if (s) return ["conflict"];
-    if ((localStarts.get("fleet")?.n ?? 0) >= fleetStarts ||
-        (localStarts.get(value)?.n ?? 0) >= visitorStarts) return ["limited"];
-    for (const key of ["fleet", value]) {
-      const bucket = localStarts.get(key) ?? { n: 0, expires: now + hour };
-      bucket.n++;
-      localStarts.set(key, bucket);
-    }
     localSessions.set(id, {
       expires: now + sessionMs, tip: parent, seen: new Set([parent]), results: new Map(),
-      ops: 0, councils: 0, bytes: 0, pending: "", owner: "",
+      bytes: 0, pending: "", owner: "",
     });
     return ["ok"];
   }
@@ -154,11 +156,6 @@ const local: Command = async (id, action, parent, op, owner, value = "", body = 
       return [s.pending === op ? "wait" : "conflict"];
     }
     if (s.tip !== parent) return ["conflict"];
-    if (s.ops >= operations || (value === "council" && s.councils >= councils) ||
-        s.bytes + resultBytes > sessionBytes) return ["limited"];
-    if (localActive.size >= slots) return ["busy"];
-    s.ops++;
-    if (value === "council") s.councils++;
     s.pending = op; s.owner = owner;
     localActive.set(owner, now + leaseMs);
     return ["ok"];
@@ -167,9 +164,15 @@ const local: Command = async (id, action, parent, op, owner, value = "", body = 
   if (action === "fail") s.pending = "failed";
   else {
     if (s.seen.has(value)) return ["result"];
+    const size = Buffer.byteLength(body);
+    for (const [oldOp, oldBody] of s.results) {
+      if (s.bytes + size <= sessionBytes) break;
+      s.results.delete(oldOp);
+      s.bytes -= Buffer.byteLength(oldBody);
+    }
     s.seen.add(value);
     s.results.set(op, body);
-    s.tip = value; s.bytes += Buffer.byteLength(body);
+    s.tip = value; s.bytes += size;
     s.pending = ""; s.owner = "";
   }
   localActive.delete(owner);
@@ -197,6 +200,7 @@ function redisEvaluator(): Evaluate | null {
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
         body: JSON.stringify(["EVAL", lua, keys.length, ...keys, ...args]),
       });
+      if (response.status === 429) return ["storage-rate"];
       if (response.ok) {
         const reply = await response.json();
         if (reply && !Object.hasOwn(reply, "error") && Array.isArray(reply.result) &&
@@ -212,7 +216,6 @@ function backend(): Command {
   if (!evaluate) return local;
   return (id, action, parent, op, owner, value = "", body = "") => {
     const keys = [`${prefix}:run:${id}`, `${prefix}:active`];
-    if (action === "init") keys.push(`${prefix}:starts`, `${prefix}:visitor:${value}`);
     return evaluate(script, keys, [action, parent, op, owner, value, body]);
   };
 }
@@ -222,18 +225,10 @@ function check(status: string) {
   return deny(Object.hasOwn(errors, status) ? status as keyof typeof errors : "storage");
 }
 
-/** For new, server-generated IDs only. Never call this on a resumed receipt.
- * Pass an optional stable identity only from trusted ingress or a verified
- * server-issued browser identifier. The fleet cap also covers clients that discard cookies. */
-export async function initializePublicSession(sessionId: string, parent: string, visitor?: string, visitorKey?: Buffer): Promise<void> {
-  if (!identifier(sessionId) || !identifier(parent) || (visitor !== undefined && !identifier(visitor))) return deny("invalid");
-  let bucket = "anonymous";
-  if (visitor !== undefined) {
-    const key = visitorKey ?? process.env.CROSSCHECK_PUBLIC_RECEIPT_KEY;
-    if (!key || Buffer.byteLength(key) < 32) return deny("configuration");
-    bucket = createHmac("sha256", key).update("crosscheck.public.visitor.v1\0").update(visitor).digest("hex");
-  }
-  const [status] = await backend()(digest(sessionId), "init", parent, "", "", bucket);
+/** For new, server-generated IDs only. Never call this on a resumed receipt. */
+export async function initializePublicSession(sessionId: string, parent: string): Promise<void> {
+  if (!identifier(sessionId) || !identifier(parent)) return deny("invalid");
+  const [status] = await backend()(digest(sessionId), "init", parent, "", "");
   check(status);
 }
 
@@ -328,6 +323,7 @@ export async function firstPublicForecast(keyDigest: string, signedCandidate: st
   }
   const [status, stored] = await evaluate(firstIssueScript, [`crosscheck:{public-forecasts}:v1:${keyDigest}`],
     signedCandidate === null ? ["read"] : ["issue", signedCandidate]);
+  if (status === "storage-rate") return deny("storage-rate");
   if (status === "absent" && signedCandidate === null) return null;
   if (status !== "cached" || !identifier(stored, issueBytes)) return deny("storage");
   return stored;
