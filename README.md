@@ -1,26 +1,32 @@
-# Crosscheck — an evidence-first AI research desk
+# Crosscheck
 
-**PromptWaves · Signal in the noise.** Crosscheck is a financial research desk for first-time Indian investors. The current desk covers Infosys. Give it a claim, inspect the exact passage or filing cells it checked, and see whether the evidence changed the business outlook, forecast or risk assessment.
+[![Crosscheck — Right number. Wrong period. Infosys reported ₹49,244 crore for three months and ₹97,454 crore for six months.](docs/media/crosscheck-banner.webp)](https://crosscheck-promptwaves.vercel.app/)
+
+**Can a real filing support the wrong headline?** Crosscheck is an evidence-first research desk for first-time Indian investors, built for **PromptWaves · Signal in the noise**. Start with an Infosys claim, open the exact filing passage, then see what the evidence changes in the desk.
 
 **[Live Research Desk](https://crosscheck-promptwaves.vercel.app/) · [Watch the 1:51 demo](https://crosscheck-promptwaves.vercel.app/demo) · [Check a claim](https://crosscheck-promptwaves.vercel.app/check)**
 
-Start with the wrong-period claim below, check it, and open the cited passage. The demo also shows the July → October replay, a complete Analyst Council hearing, the forecast benchmark, and the fictional Risk Lab. The [standalone filing reader](https://crosscheck-promptwaves.vercel.app/filings) and [MP4](https://crosscheck-promptwaves.vercel.app/crosscheck-demo.mp4) are available directly.
+[Try the wrong-period claim](#try-the-wrong-period-claim) · [How it works](#how-it-works) · [Run locally](#run-locally) · [Judging rubric](#eight-handbook-requirements)
 
-A signed-out check of the production desk completed the Council in **18.61 seconds** from click to visible verdict. Two Groq `429` responses cleared on retry, and the final verdict cited a passage the visitor could open. This is one observed run; live provider capacity can vary. The [submitted Round 1 checkpoint](https://github.com/Sarvesh5273/crosscheck-promptwaves/tree/dddd3ea) remains in the repository history.
+## Try the wrong-period claim
 
-**Run the public research desk locally without an account, API key, or exchange-data download:**
+> For the quarter ended September 30, 2026, Infosys reported consolidated operating revenue of INR 97,454 crore.
 
-```sh
-npm ci
-npm run check:evidence
-npm run dev
-```
+Paste it into [Quick Check](https://crosscheck-promptwaves.vercel.app/check). It returns **Contradicted**. Open **Revenue from operations** to see why: **₹49,244 crore** is the quarterly figure, and **₹97,454 crore** covers six months. Both numbers appear in the [same SEC exhibit](https://www.sec.gov/Archives/edgar/data/1067491/000106749126000042/exv99w03.htm).
 
-Open **http://127.0.0.1:3000** and choose **Check a claim**. Try changing the period, unit or basis of a claim; the result shows each determination and its sources. Use **Market Shock** to save a decision in the live desk. **July replay** uses only evidence released by that cutoff; advancing it to October is a historical comparison. `/filings` remains the independent, no-key filing reader.
+[![Quick Check contradicts the quarterly claim and opens the filing row showing ₹49,244 crore for three months.](docs/media/quick-check.gif)](https://crosscheck-promptwaves.vercel.app/demo)
 
-Requires **Node.js 22.18+** and npm. Reviewed source snapshots, claim checking and the fictional Risk Lab work without an inference provider. Newly acquired official documents need source connectivity. Public Council uses the operator’s Groq Free project; judges never enter credentials. See [production setup and receipt storage](docs/public-runtime.md). `npm run export:public` produces only the standalone filing reader as HTML and CSS.
+[Full-size decision and source passage](docs/media/quick-check-proof.webp) · [Standalone filing reader](https://crosscheck-promptwaves.vercel.app/filings) · [Download the MP4](https://crosscheck-promptwaves.vercel.app/crosscheck-demo.mp4)
 
-**If Groq returns a rate limit:** keep the same desk open. Validated findings remain visible; an incomplete hearing has no final verdict. Resume the council in the same session so eligible stages can be reused. [Check a claim](https://crosscheck-promptwaves.vercel.app/check) or open the [filing reader](https://crosscheck-promptwaves.vercel.app/filings) independently if the desk or live provider is unavailable.
+| Result | What it means |
+|---|---|
+| **Supported** | The registered evidence agrees with the assertion for the period, scope, and basis given. |
+| **Contradicted** | The registered evidence establishes a different value or movement for that assertion. |
+| **Unverified** | The available evidence or wording does not establish the claim. The claim may still be true. |
+
+## Explore the Research Desk
+
+[![Live Research Desk showing the Infosys outlook, cited guidance, and earnings bridge.](docs/media/research-desk.webp)](https://crosscheck-promptwaves.vercel.app/)
 
 ### Try one mixed claim
 
@@ -33,13 +39,59 @@ In **Market Shock**, paste: *“Infosys has reduced both its revenue growth guid
 
 Open the decision history to see the cited comparison and the forecast that stayed unchanged. Then try your own wording, upload a UTF-8 text or HTML file, or advance the July replay to October to inspect the change in outlook. Unknown wording or an unreachable source can leave a true claim unverified. PDF uploads are not supported.
 
-### An error a genuine citation can hide
+<details>
+<summary><strong>See Analyst Council and Risk Lab</strong></summary>
 
-Infosys reported **₹49,244 crore** of consolidated operating revenue for the September 2026 quarter and **₹97,454 crore** for the six months. Both amounts come from the same exhibit. `check:evidence` corroborates the first amount as quarterly revenue and contradicts the second when presented as quarterly revenue. The executable check calls the same typed verifier used by the research implementation.
+### Analyst Council · Open the evidence behind the verdict
 
-The public view also distinguishes group profit from profit attributable to owners. It shows its operands: net margin is group profit divided by revenue from operations, calculated separately for each period before rounding. See [Infosys Form 6-K, Exhibit 99.3](https://www.sec.gov/Archives/edgar/data/1067491/000106749126000042/exv99w03.htm) and the [confirming Exhibit 99.10](https://www.sec.gov/Archives/edgar/data/1067491/000106749126000044/exv99w10.htm). Both are issuer filings, not independent votes for a claim.
+![Recorded Council hearing showing a rebuttal, the judge’s verdict, and clickable sources.](docs/media/council-proof.webp)
+
+A signed-out production check completed a separate hearing in **18.61 seconds** from click to visible verdict. Two Groq `429` responses cleared on retry, and the final verdict linked to a passage the visitor could open. Live provider capacity can vary.
+
+### Risk Lab · Same shock, different losses
+
+![Risk Lab shows a 30% banking shock and losses of ₹9,000 for the capped portfolio versus ₹18,000 for the uncapped portfolio.](docs/media/risk-lab.webp)
+
+</details>
+
+## How it works
+
+```mermaid
+flowchart LR
+  QC["Quick Check"] --> V["Claim verifier"]
+  D["Research Desk / dated replay"] --> S["Public research API"]
+  S <-->|"Signed session"| R["Redis"]
+  S -->|"Market Shock"| V
+  E["Dated evidence registry"] --> V
+  V --> P["Assertion results and cited passages"]
+  S --> C["Analyst Council"]
+  E -->|"Approved facts"| C
+  C <--> G["Groq"]
+  S --> F["Forecast studies"]
+  L["Risk Lab"] --> B["Browser simulation"]
+```
+
+Quick Check reads the pinned evidence registry without opening a research session or calling a model. Market Shock uses the verifier inside a signed desk, and Council receives eligible source facts. Risk Lab runs its fictional simulations in the browser.
+
+The public view distinguishes group profit from profit attributable to owners. It shows its operands: net margin is group profit divided by revenue from operations, calculated separately for each period before rounding. See the [confirming Exhibit 99.10](https://www.sec.gov/Archives/edgar/data/1067491/000106749126000044/exv99w10.htm) alongside Exhibit 99.3. Both are issuer filings, not independent votes for a claim.
+
+## Run locally
+
+**Node.js 22.18+** and npm are required. The research desk and pinned evidence can be used without an account, API key, or exchange-data download:
+
+```sh
+npm ci
+npm run check:evidence
+npm run dev
+```
+
+Open **http://127.0.0.1:3000** and choose **Check a claim**. `npm run check:evidence` checks the quarterly and half-year claims through the same verifier. Use **Market Shock** to save a decision in the desk. **July replay** uses only evidence released by that cutoff; advancing it to October is a historical comparison.
+
+Public Council uses the operator’s Groq Free project; judges never enter credentials. If Groq returns a rate limit, keep the desk open and resume there so validated stages can be reused. Newly acquired official documents need source connectivity. See [production setup and receipt storage](docs/public-runtime.md). `npm run export:public` produces only the standalone filing reader as HTML and CSS.
 
 ## What is in the submission
+
+The [submitted Round 1 checkpoint](https://github.com/Sarvesh5273/crosscheck-promptwaves/tree/dddd3ea) remains in the repository history.
 
 The Research Desk, Market Shock, Analyst Council and Evidence Library share a public research API. The Risk Lab runs separately in the browser. The desk reconciles the **₹463 crore** increase in group profit to its income, expense and tax components and distinguishes **10.69% reported INR growth**, **1.3% reported USD growth** and **1.5% constant-currency growth**. Four attributed earnings-call exchanges show what analysts asked and what management answered; they are not a retail sentiment survey.
 
