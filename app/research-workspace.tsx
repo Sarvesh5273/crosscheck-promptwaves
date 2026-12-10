@@ -184,9 +184,7 @@ export default function ResearchWorkspace({ initialMode }: { initialMode: Mode }
     openDesk()
       .catch(e => {
         if (controller.signal.aborted) return;
-        if (e instanceof DeskRequestError && e.status === 429) {
-          setError("New desk sessions are temporarily limited. Return to an already-open desk, or read the filing below and try again later.");
-        } else setError(e instanceof Error ? e.message : "Could not open the research desk.");
+        setError(e instanceof Error ? e.message : "Could not open the research desk.");
       })
       .finally(() => { if (!controller.signal.aborted) setBusy(null); });
     return () => controller.abort();
@@ -225,7 +223,7 @@ export default function ResearchWorkspace({ initialMode }: { initialMode: Mode }
     <main id="pw-main" tabIndex={-1} className="pw-wrap">
       <div className="pw-title-row"><div><p className="pw-kicker"><span className="pw-rule" aria-hidden="true" />{page.section} / Public edition</p>
         <h1 ref={heading} tabIndex={-1}>{page.title}</h1><p className="pw-deck">{page.intro}</p></div>
-        {section !== "market-shock" && <a className="pw-action" href="#market-shock"><Glyph name="market-shock" />Challenge this analysis <span aria-hidden="true">→</span></a>}
+        <a className="pw-action" href="/check"><Glyph name="market-shock" />Check a claim <span aria-hidden="true">→</span></a>
       </div>
       <div className={`pw-edition ${edition === "current" ? "" : "is-replay"}`}>
         <div><span className="pw-edition-name">{modeLabel[edition]}</span>
@@ -241,6 +239,7 @@ export default function ResearchWorkspace({ initialMode }: { initialMode: Mode }
         {latestPublication && <> Latest dated source or verified capture: <time dateTime={latestPublication}>{displayDate(latestPublication)}</time>.</>}</p>
       <noscript><p className="pw-empty">JavaScript is required for the interactive desk. <a href="/filings">Read the independent filing review.</a></p></noscript>
       {error && <div className="pw-alert"><p role="alert">{error}</p>
+        {!desk && <a href="/check">Check a claim <span aria-hidden="true">→</span></a>}
         {!desk && <button className="pw-soft" type="button" onClick={() => reload(n => n + 1)}>Retry loading</button>}
         {desk && <a href={`/?mode=${edition}`} onClick={() => saveToken(edition)}>Open a fresh session</a>}
         <a href="/filings">Read the filing independently →</a></div>}
